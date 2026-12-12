@@ -1,5 +1,6 @@
 """SQLAlchemy ORM models for Proofrail."""
 
+from app.db.models.audit import AuditEvent
 from app.db.models.documents import (
     Document,
     DocumentPage,
@@ -37,6 +38,7 @@ from app.db.models.vendors import (
 
 __all__ = [
     "ApprovalLimit",
+    "AuditEvent",
     "BankChangeRequest",
     "Document",
     "DocumentPage",

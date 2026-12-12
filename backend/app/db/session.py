@@ -1,7 +1,9 @@
-"""Async SQLAlchemy engine and session factory."""
+"""Async SQLAlchemy engine, session factory, and tenant context helper."""
 
 from collections.abc import AsyncIterator
+from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -32,3 +34,15 @@ async def session_scope(
     """
     async with session_factory() as session:
         yield session
+
+
+async def set_tenant_context(session: AsyncSession, org_id: UUID) -> None:
+    """Bind app.org_id locally to the current transaction for PostgreSQL RLS.
+
+    Invariant: is_local=true ensures the setting never leaks across pooled
+    connections after COMMIT or ROLLBACK.
+    """
+    await session.execute(
+        text("SELECT set_config('app.org_id', :org_id, true)"),
+        {"org_id": str(org_id)},
+    )

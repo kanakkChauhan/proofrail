@@ -37,3 +37,14 @@
 - **Reason:** Aligns append-only constraints and automated extraction semantics without inventing non-human user rows or unverified enum values.
 - **Alternatives rejected:** Allowing in-progress states (`running`) on an append-only table; creating synthetic system users for `invoice_versions.created_by`.
 - **Consequences:** M3 extraction code must insert `extraction_runs` only upon completion (terminal status) and may leave `invoice_versions.created_by` NULL for automated runs.
+
+## D-006 (2026-12-13): M1 Part C App Role, RLS Policy Semantics, Audit Hash Framing, and Immutability Triggers
+- **Decision:**
+  1. Create non-owner, non-superuser role `proofrail_app` idempotently (`NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) with `SELECT, INSERT` only on append-only tables (`extraction_runs`, `invoice_versions`, `invoice_lines`, `audit_events`) and DML on mutable tenant tables; M1 tests use `SET LOCAL ROLE proofrail_app` (promote to `LOGIN` + `APP_DATABASE_URL` when API routes begin in M2).
+  2. Leave `organizations` (and global static tables `roles`, `permissions`, `role_permissions`) without RLS; enable and force RLS on all 23 tenant tables carrying `org_id`.
+  3. Use fail-closed RLS policy `org_id = NULLIF(current_setting('app.org_id', true), '')::uuid` so unset `app.org_id` returns 0 rows on `SELECT` and rejects `INSERT`/`UPDATE`.
+  4. `audit_events` uses `id uuid PK DEFAULT gen_random_uuid()`, global sequence `audit_events_seq_seq` (`nextval` fetched before hashing), `subject_id uuid NOT NULL` (use `org_id` with `subject_type = 'organization'` when an event has no narrower subject), `request_id text NOT NULL`, genesis `prev_hash = 32 zero bytes`, and `row_hash = SHA-256(b"proofrail-audit-v1" || prev_hash || canonical_json_utf8)` with UTC ISO-8601 microsecond `Z` timestamps set in Python.
+  5. Enforce `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` immutability triggers on all 4 append-only tables.
+- **Reason:** Proves real PostgreSQL RLS enforcement without adding extra DB credentials in M1, keeps audit chain verification deterministic across sequence gaps, and blocks every mutation path (including `TRUNCATE`) at the database layer.
+- **Alternatives rejected:** Testing RLS as superuser `proofrail`; error-raising `current_setting('app.org_id')` without `missing_ok`; requiring contiguous per-org `seq` numbers.
+- **Consequences:** Every future migration adding a table with `org_id` must enable + force RLS (guarded by `test_all_org_id_tables_have_rls_enabled_and_forced`). M2 will add login credentials for `proofrail_app` when FastAPI endpoints query Postgres.
