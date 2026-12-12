@@ -1,5 +1,12 @@
 """SQLAlchemy ORM models for Proofrail."""
 
+from app.db.models.documents import (
+    Document,
+    DocumentPage,
+    DocumentVersion,
+    Email,
+    ExtractionRun,
+)
 from app.db.models.identity import (
     ApprovalLimit,
     Organization,
@@ -10,6 +17,15 @@ from app.db.models.identity import (
     Session,
     User,
     UserRole,
+)
+from app.db.models.transactions import (
+    GoodsReceipt,
+    GRNLine,
+    Invoice,
+    InvoiceLine,
+    InvoiceVersion,
+    POLine,
+    PurchaseOrder,
 )
 from app.db.models.vendors import (
     BankChangeRequest,
@@ -22,8 +38,20 @@ from app.db.models.vendors import (
 __all__ = [
     "ApprovalLimit",
     "BankChangeRequest",
+    "Document",
+    "DocumentPage",
+    "DocumentVersion",
+    "Email",
+    "ExtractionRun",
+    "GRNLine",
+    "GoodsReceipt",
+    "Invoice",
+    "InvoiceLine",
+    "InvoiceVersion",
     "Organization",
+    "POLine",
     "Permission",
+    "PurchaseOrder",
     "Role",
     "RolePermission",
     "ServicePrincipal",

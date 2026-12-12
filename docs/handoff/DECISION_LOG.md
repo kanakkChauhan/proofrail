@@ -27,3 +27,13 @@
 - **Reason:** Works uniformly in M1 Part A before later-milestone tables (`invoices`, `approvals`, `payment_intents`) exist, while still preventing deadlocks via canonical lock ordering.
 - **Alternatives rejected:** Row-level `SELECT ... FOR UPDATE` / `FOR SHARE` in M1 Part A (blocked until all 6 aggregate tables exist).
 - **Consequences:** Deviates from Spec §4.3 (row-level `FOR UPDATE` / `FOR SHARE`). `FOR SHARE` (shared read-lock) semantics cannot be expressed with `pg_advisory_xact_lock`, and advisory locks do not coordinate with callers that only issue row-level `FOR UPDATE`. **M4, M6, and M8 must revisit this** and decide whether to migrate `lock_in_order` to row-level `FOR UPDATE` / `FOR SHARE` or formalize an ADR keeping advisory locks.
+
+## D-005 (2026-12-13): M1 Part B Owner-Chosen Enums, Currency CHECK, and `invoice_versions.created_by` Nullability
+- **Decision:**
+  1. `extraction_runs.status` CHECK is restricted to terminal states `('succeeded', 'failed')` because `extraction_runs` is `[append-only]` (owner choice; not specified in §10.3). Note: §10.3 lists `extraction_runs.finished_at` as nullable, which conflicts with append-only terminal inserts; we keep `finished_at` nullable per §10.3 for now and flag the conflict for M3 extraction implementation.
+  2. `invoice_versions.reason` CHECK is restricted to `('extraction', 'human_correction')` for now (owner choice; additional reasons can be added via a later migration if needed).
+  3. `invoice_versions.created_by` is `uuid NULL -> users(id)` (owner deviation from §10.4, which marks it NOT NULL), because automated extraction runs have no human user. `documents.created_by` and `document_versions.uploaded_by` remain `NOT NULL -> users(id)` per spec.
+  4. `purchase_orders.currency` and `invoice_versions.currency` are `text NOT NULL DEFAULT 'INR'` with `CHECK (length(currency) = 3)`.
+- **Reason:** Aligns append-only constraints and automated extraction semantics without inventing non-human user rows or unverified enum values.
+- **Alternatives rejected:** Allowing in-progress states (`running`) on an append-only table; creating synthetic system users for `invoice_versions.created_by`.
+- **Consequences:** M3 extraction code must insert `extraction_runs` only upon completion (terminal status) and may leave `invoice_versions.created_by` NULL for automated runs.

@@ -292,8 +292,12 @@ class BankChangeRequest(Base):
     requested_account_hmac: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     requested_last4: Mapped[str] = mapped_column(CHAR(4), nullable=False)
     requested_ifsc: Mapped[str] = mapped_column(CHAR(11), nullable=False)
-    # DEFERRED FK (D-003): -> emails(id), added in M1 Part B.
-    source_email_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    # FK wired in M1 Part B (0002_m1_part_b).
+    source_email_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("emails.id"),
+        nullable=True,
+    )
     # DEFERRED FK (D-003): -> fact_versions(id), added in M4.
     claim_fact_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     state: Mapped[str] = mapped_column(Text, nullable=False)
