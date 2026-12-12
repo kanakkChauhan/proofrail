@@ -1,0 +1,18 @@
+FROM node:24.5.0-slim
+
+WORKDIR /app
+
+RUN npm install -g pnpm@12.24.0 && chown -R node:node /app
+
+USER node
+
+COPY --chown=node:node frontend/package.json frontend/pnpm-lock.yaml ./
+
+RUN pnpm install --frozen-lockfile
+
+COPY --chown=node:node frontend/index.html frontend/vite.config.ts frontend/tsconfig.json frontend/tsconfig.app.json frontend/tsconfig.node.json ./
+COPY --chown=node:node frontend/src ./src
+
+EXPOSE 5173
+
+CMD ["pnpm", "run", "dev"]
