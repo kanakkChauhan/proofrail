@@ -8,6 +8,22 @@
 
 ## D-002 (2026-12-12): Remove MinIO from M0; Defer Local Object Storage to M2 (ADR-0002)
 - **Decision:** Remove `minio` from M0 `docker-compose.yml` and `.env.example` (Option A of ADR-0002); select local object storage at the start of M2.
-- **Reason:** `minio/minio:RELEASE.2025-02-28T09-55-16Z` is denied on Docker Hub; third-party sources report the MinIO Community Edition repo was archived (not verified by me). Object storage is not needed until M2.
+- **Reason:** Local arm64 check confirmed `minio/minio:RELEASE.2025-02-28T09-55-16Z` is denied on Docker Hub; object storage is not needed until M2.
 - **Alternatives rejected:** Unofficial MinIO mirrors/forks (supply-chain risk); adding an unverified S3 replacement in M0 before M2 requirements exist; local-disk-only storage without S3 parity.
 - **Consequences:** M0 runs `postgres`, `api`, and `web` only. Before M2 begins, verify arm64 images for SeaweedFS/RustFS/Garage and introduce an `ObjectStore` interface.
+
+## D-003 (2026-12-12): M1 Part A Status Enums, Tenancy Column, and Deferred/Circular FK Plan
+- **Decision:**
+  1. Set owner-chosen `CHECK` values where §10.2 omitted them: `vendor_bank_accounts.status IN ('active', 'superseded', 'revoked')` and `vendor_verification_secrets.status IN ('active', 'rotated', 'revoked')`.
+  2. Add `org_id uuid NOT NULL -> organizations(id)` to `user_roles` for uniform tenant RLS; keep `roles`, `permissions`, and `role_permissions` as global static tables without RLS. Seed the 8 static `roles` keys in M1 Part A migration (do not seed `permissions` yet).
+  3. Create forward-referenced UUID columns in M1 Part A without FK constraints (`vendor_bank_accounts.fact_version_id`, `bank_change_requests.claim_fact_version_id`, `bank_change_requests.verification_session_id`, `bank_change_requests.approval_id`, `bank_change_requests.source_email_id`) and add their FKs in the milestones/parts that create the target tables (`source_email_id` in M1 Part B; `fact_version_id` and `claim_fact_version_id` in M4; `approval_id` in M8; `verification_session_id` in M10/M14).
+  4. Handle circular FKs in M1 Part B (`documents.current_version_id`, `invoices.current_version_id`) using `DEFERRABLE INITIALLY DEFERRED` foreign keys added in the same migration.
+- **Reason:** Avoids stub tables for later milestones while preserving exact spec columns, nullability, and clean migration ordering.
+- **Alternatives rejected:** Creating empty stub tables in M1 for M4/M8/M10; leaving circular references unconstrained.
+- **Consequences:** Each deferred FK is tracked in migration comments and `PROJECT_STATE.md` so later milestones add the `FOREIGN KEY` constraints without forgetting.
+
+## D-004 (2026-12-12): `lock_in_order` Uses Postgres Advisory Locks (Deviates from Spec §4.3)
+- **Decision:** Implement `backend/app/db/locks.py:lock_in_order` using transaction-scoped Postgres advisory locks (`pg_advisory_xact_lock(hashtextextended(...))`) ordered by `organization -> vendor -> invoice -> bank_change -> approval -> payment_intent`.
+- **Reason:** Works uniformly in M1 Part A before later-milestone tables (`invoices`, `approvals`, `payment_intents`) exist, while still preventing deadlocks via canonical lock ordering.
+- **Alternatives rejected:** Row-level `SELECT ... FOR UPDATE` / `FOR SHARE` in M1 Part A (blocked until all 6 aggregate tables exist).
+- **Consequences:** Deviates from Spec §4.3 (row-level `FOR UPDATE` / `FOR SHARE`). `FOR SHARE` (shared read-lock) semantics cannot be expressed with `pg_advisory_xact_lock`, and advisory locks do not coordinate with callers that only issue row-level `FOR UPDATE`. **M4, M6, and M8 must revisit this** and decide whether to migrate `lock_in_order` to row-level `FOR UPDATE` / `FOR SHARE` or formalize an ADR keeping advisory locks.

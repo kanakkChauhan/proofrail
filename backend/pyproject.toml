@@ -7,15 +7,21 @@ classifiers = [
     "Private :: Do Not Upload",
 ]
 dependencies = [
+    "SQLAlchemy[asyncio]==2.0.55",
+    "alembic==1.20.1",
+    "asyncpg==0.32.0",
     "fastapi==0.165.0",
+    "pydantic-settings==2.16.3",
     "uvicorn==0.54.0",
 ]
 
 [dependency-groups]
 dev = [
     "httpx==0.29.0",
+    "hypothesis==6.170.17",
     "mypy==2.4.1",
     "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
     "ruff==0.17.6",
 ]
 
@@ -29,12 +35,15 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.isort]
+known-third-party = ["alembic"]
+
 [tool.mypy]
 python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
-disallow_untyped_defs = true
 warn_redundant_casts = true
+disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = ["app.domain", "app.domain.*"]
@@ -54,3 +63,6 @@ extra_checks = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
