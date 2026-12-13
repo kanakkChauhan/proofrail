@@ -19,6 +19,7 @@ from app.db.models.identity import (
     User,
     UserRole,
 )
+from app.db.models.rate_limits import RateLimit
 from app.db.models.transactions import (
     GoodsReceipt,
     GRNLine,
@@ -54,6 +55,7 @@ __all__ = [
     "POLine",
     "Permission",
     "PurchaseOrder",
+    "RateLimit",
     "Role",
     "RolePermission",
     "ServicePrincipal",
