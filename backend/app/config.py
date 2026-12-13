@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     session_cookie_secure: bool = False
     csrf_header_name: str = "X-CSRF-Token"
+    auth_max_failed_attempts: int = 10
+    auth_rate_limit_window_seconds: int = 900
+    auth_lockout_seconds: int = 900
 
     # PostgreSQL job queue (D-008)
     job_lease_seconds: int = 60
