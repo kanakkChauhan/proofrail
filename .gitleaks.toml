@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Allow fake local-dev placeholders in .env.example and deploy/seaweedfs/s3.json only"
+paths = [
+  '''^\.env\.example$''',
+  '''^deploy/seaweedfs/s3\.json$''',
+]

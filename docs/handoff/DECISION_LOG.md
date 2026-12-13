@@ -63,3 +63,14 @@
 - **Reason:** Keeps domain logic pure, strictly typed, and free of unverified checksum formulas while enforcing Security Principle #4 (no sensitive values in error payloads).
 - **Alternatives rejected:** Writing the GSTIN check-character algorithm from memory; using floats for money; hardcoding bank account length bounds without parameters.
 - **Consequences:** M3 must verify `UNVERIFIED_GST_STATE_CODES` and implement the verified GSTIN check-character algorithm before extraction/validation goes live.
+
+## D-008 (2026-12-13): M2 Part A Infra, SeaweedFS 4.55 Config, `SecretStr`, and Approved Operational Defaults
+- **Decision:**
+  1. Pin SeaweedFS 4.55 to `chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9` (`linux/arm64` confirmed, released 2026-11-23), bound only to `127.0.0.1:8333` with a 512 MB memory limit and read-only `deploy/seaweedfs/s3.json` (`Read`, `Write`, `List`, `Tagging`; no `Admin` for the app identity). Bind Postgres to `127.0.0.1:5432` only.
+  2. Grant `proofrail_app` `LOGIN` exclusively via `deploy/postgres/init-app-role.sh` (Docker) and a CI step in `.github/workflows/ci.yml` using SQL-literal escaping (`format('%L')`), never via Alembic. Allowlist only `.env.example` and `deploy/seaweedfs/s3.json` in `.gitleaks.toml`.
+  3. Add `deploy/Dockerfile.worker` and put `worker` under `profiles: ["worker"]` in `docker-compose.yml` until M2-C implements `app.workers.runner`.
+  4. Wrap `app_database_url` and `s3_secret_key` in `SecretStr` in `backend/app/config.py`.
+  5. Approved M2 operational defaults: max upload 20 MB, PDF/PNG/JPEG only, duplicate upload returns idempotent 200 (API behavior, not config), 20 pages, 150 DPI, 25M pixels, 60 s sandbox timeout, session 8 h absolute / 30 min idle, `SameSite=Lax`, CSRF header `X-CSRF-Token`, job lease 60 s / heartbeat 20 s / 5 attempts, key template `orgs/{org_id}/raw/{sha256}`, bucket `proofrail-dev` (created in M2-D, no `-s3.autoCreateBucket`).
+- **Reason:** Enforces least-privilege local/CI security boundaries, prevents unauthenticated S3 access, and keeps local Compose runnable before the worker module exists.
+- **Alternatives rejected:** Running SeaweedFS without `-s3.config`; granting `Admin` to the app S3 identity; storing DB role passwords in Alembic migrations; exposing Postgres/SeaweedFS on `0.0.0.0`.
+- **Consequences:** Existing local Postgres volumes require a one-time `ALTER ROLE` or `docker compose down -v`. Local check 2026-12-13: unauthenticated S3 request returned 403 and /status returned 200; `-s3.iam=false` remains UNVERIFIED.

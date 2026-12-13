@@ -7,10 +7,12 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-proofrail}
       POSTGRES_USER: ${POSTGRES_USER:-proofrail}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-proofrail_local_dev_only}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-proofrail_app_local_dev_only}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - proofrail_pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/01-init-app-role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-proofrail} -d ${POSTGRES_DB:-proofrail}"]
       interval: 5s
@@ -38,5 +40,45 @@ services:
     depends_on:
       - api
 
+  seaweedfs:
+    image: chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - proofrail_seaweedfs:/data
+      - ./deploy/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    mem_limit: 512m
+    # TCP check (nc is present in the image). HTTP /status on 8333 is UNVERIFIED.
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.worker
+    profiles: ["worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_started
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://proofrail_app:${POSTGRES_APP_PASSWORD:-proofrail_app_local_dev_only}@postgres:5432/${POSTGRES_DB:-proofrail}
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_BUCKET: ${S3_BUCKET:-proofrail-dev}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-proofrail_dev_key}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-proofrail_dev_secret}
+      S3_REGION: ${S3_REGION:-us-east-1}
+
 volumes:
   proofrail_pgdata:
+  proofrail_seaweedfs:

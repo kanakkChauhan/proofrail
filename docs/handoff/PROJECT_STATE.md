@@ -1,6 +1,6 @@
 PROJECT_STATE (update at every checkpoint)
-Date/time of last update: 2026-12-13 01:05 IST
-Current milestone: M1 - Database and Domain Model   Status: done
+Date/time of last update: 2026-12-13 19:45 IST
+Current milestone: M2 - Ingestion   Status: in progress (Part A verified locally; CI pending)
 Checkpoint reached (C1-C5): none (C1 not yet reached)
 COMPLETED WORK
 - M0: Repository skeleton (§23.2, 52 empty dirs with .gitkeep), Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), `deploy/Dockerfile.api` and `deploy/Dockerfile.web`, GNU Make 3.81 `Makefile` (created via `printf '%b'`), minimal FastAPI `GET /healthz` + `pytest`, minimal Vite/React 18/strict TS frontend + `vitest`, `.pre-commit-config.yaml`, GitHub Actions CI (`ci.yml`), `README.md`, `ADR-0001`, `ADR-0002`, `DECISION_LOG.md` (`D-001`, `D-002`). Committed and pushed to `main`; CI green.
@@ -9,8 +9,9 @@ COMPLETED WORK
 - M1 Part C: `AuditEvent` model (§10.10), `db/audit.py` (per-org advisory lock, explicit `nextval`, SHA-256 hash chain + verifier), `set_tenant_context` in `db/session.py`, migration `0003_m1_part_c` (`audit_events`, `UPDATE`/`DELETE`/`TRUNCATE` immutability triggers on 4 append-only tables, `proofrail_app` NOLOGIN role + grants, `ENABLE`+`FORCE` RLS on all 23 `org_id` tables), `tests/db/test_part_c_audit_rls_triggers.py`, `D-006`. CI green (`55a7c85`).
 - M1 Part D1: Pure domain layer (`app/domain/__init__.py`, `errors.py`, `money.py`, `indian_ids.py`), unit tests (`test_domain_errors.py`, `test_domain_money.py`, `test_domain_indian_ids.py`), Hypothesis property tests (`tests/property/test_domain_properties.py`), `D-007`, `Makefile` and `ci.yml` updated to run `tests/property`.
 - M1 Part E: `tests/db/test_part_e_hardening.py` (audit append/verify and cross-tenant block under `proofrail_app`, `tenant_isolation` policy check across all `org_id` tables) and verified `alembic downgrade 0002_m1_part_b` -> `alembic upgrade head` -> `0003_m1_part_c (head)` against real Postgres.
+- M2 Part A (verified locally 2026-12-13): deploy/postgres/init-app-role.sh, deploy/seaweedfs/s3.json, .gitleaks.toml, deploy/Dockerfile.worker, docker-compose.yml (seaweedfs; worker under profiles; 127.0.0.1 binds), config.py (SecretStr + M2 defaults), test_config.py, ci.yml proofrail_app LOGIN step, .env.example, ADR-0003, D-008.
 REPOSITORY STATE
-- Branch: main                Last commit: `55a7c85` (Parts D1 + E pending commit/push and CI confirmation)
+- Branch: main                Last commit: `6ef541c` (origin/main synced; M2-A changes uncommitted at time of writing)
 - Directory changes since the spec tree (additions or removals): added repo-root `.dockerignore` (small M0 addition); `docs/handoff/SPEC_v1.0.1.md` managed by owner
 - Migrations applied (latest revision id): `0003_m1_part_c (head)` (downgrade to `0002_m1_part_b` and re-upgrade to `0003_m1_part_c` verified)
 - Services running locally: none (`make down` clean)
@@ -24,14 +25,18 @@ IMPORTANT DECISIONS (ADR ids and one-line summaries)
 - D-005: M1 Part B owner-chosen CHECKs, `currency` default `'INR'` + `length=3`, nullable `invoice_versions.created_by`, and `extraction_runs.finished_at` note
 - D-006: M1 Part C `proofrail_app` NOLOGIN role (`SET LOCAL ROLE` in tests), no RLS on `organizations`, fail-closed RLS on 23 tenant tables, `audit_events` hash framing, `UPDATE`/`DELETE`/`TRUNCATE` triggers, and separate-connection `TRUNCATE` test
 - D-007: M1 Part D pure domain layer (`errors.py`, `money.py`, `indian_ids.py`); GSTIN structure-only in M1 (`UNVERIFIED_GST_STATE_CODES` and check-character algorithm deferred to M3); `tests/property` in `make test` and CI
+- ADR-0003: SeaweedFS 4.55 object storage; PDF library decision PROPOSED (pypdfium2 vs PyMuPDF, licences unverified); upload-first SHA-256 keys; proofrail_app LOGIN outside Alembic.
+- D-008: M2 Part A infra, SeaweedFS s3.json non-Admin identity, 127.0.0.1-only binds, SecretStr config, approved M2 operational defaults.
 - Tooling notes: global mypy `warn_redundant_casts`, `[tool.ruff.lint.isort] known-third-party = ["alembic"]`, Python 3.12 generic syntax in `BaseRepository`, `Makefile` built via `printf '%b'`, Gitleaks `v8.30.1` pinned manually (never run `pre-commit autoupdate`).
 MODELS AND EXTERNAL SERVICES (verified dates)
 - Model IDs pinned (models.yaml): none yet (M3+)
 - LiveKit / STT / TTS / hosting choices and verified prices: none yet (M13+)
+- SeaweedFS 4.55: chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9 (linux/arm64 verified by owner; GitHub release published 2026-11-23). Local check: no-auth S3 request returned 403, /status returned 200.
 - M1 PyPI pins verified by owner (released on or before 2026-11-28): `SQLAlchemy[asyncio]==2.0.55`, `asyncpg==0.32.0`, `alembic==1.20.1`, `pydantic-settings==2.16.3`, `pytest-asyncio==1.5.0`, `hypothesis==6.170.17`. M0 GitHub Actions / pre-commit / PyPI / npm pins unchanged.
 TESTS
 - Last full run: 2026-12-13  Command: `make lint && make test && make test-db` + `alembic downgrade 0002_m1_part_b && alembic upgrade head && make test-db`
 - Passing (real local output): `ruff` clean; `mypy` 34 source files clean; `eslint` + `tsc` clean; `make test`: backend 23 passed (unit + Hypothesis property), frontend 1 passed; `make test-db`: 26 passed (both before and after `0003` downgrade/re-upgrade).
+- M2-A local run 2026-12-13: ruff + mypy (35 files) clean; backend 25 passed; frontend 1 passed; test-db 26 passed; pre-commit gitleaks passed. GitHub CI not yet confirmed.
 - Failing: none
 - CI status: Parts A–E green.
 - Not yet written but required by the milestone: none for M1
@@ -50,13 +55,14 @@ KNOWN BUGS AND DEBT
   - `bank_change_requests.approval_id -> approvals(id)` (add in M8)
   - `bank_change_requests.verification_session_id -> verification_sessions(id)` (add in M10/M14)
 OPEN QUESTIONS / ITEMS TO VERIFY
-- Confirm GitHub Actions CI green for M1 Parts D1 + E before starting M2
-- Run `docker manifest inspect` on candidate S3-compatible local storage images (SeaweedFS / RustFS / Garage) per ADR-0002 before M2
+- Confirm GitHub Actions CI green for M2-A (the CI step that sets the proofrail_app password has only run locally in a different form)
+- Untested: Docker init script on a FRESH Postgres volume; SeaweedFS -s3.iam=false is UNVERIFIED; S3 signed requests with the s3.json key are untested until M2-D
+- M2 inputs still needed: PDF library choice, page limit (spec 30 vs our 20), verified pins for python-multipart, boto3, Pillow, argon2-cffi
 - Verify `UNVERIFIED_GST_STATE_CODES` and authoritative GSTIN check-character algorithm in M3 (D-007)
 COSTS SO FAR
 - API spend this month: $0.00   Budget caps set: no (no paid APIs in M0–M1)
 NEXT EXACT TASK
-- Commit and push M1 Parts D1 + E, confirm CI green, then review and confirm the M2 plan decisions (paste M2 Milestone Card if needed, object storage choice, PDF library license choice, dependency pins, and `proofrail_app` LOGIN setup).
+- Confirm GitHub CI is green for M2-A, then decide the PDF library and page limit, verify the M2 pins, and start M2-B (auth, sessions, CSRF).
 RISKS TO WATCH
 - 8 GB RAM on Apple M2: keep local Docker stack lean (especially when adding object storage in M2)
 - Never run `pre-commit autoupdate` blindly (can downgrade Gitleaks `v8.30.1`)

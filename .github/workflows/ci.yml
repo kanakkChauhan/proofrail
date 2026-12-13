@@ -56,6 +56,8 @@ jobs:
         working-directory: backend
     env:
       DATABASE_URL: postgresql+asyncpg://proofrail:proofrail_ci_only@localhost:5432/proofrail
+      POSTGRES_APP_PASSWORD: proofrail_app_ci_only
+      APP_DATABASE_URL: postgresql+asyncpg://proofrail_app:proofrail_app_ci_only@localhost:5432/proofrail
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -68,6 +70,33 @@ jobs:
 
       - name: Run migrations
         run: uv run alembic upgrade head
+
+      - name: Grant proofrail_app LOGIN (CI only)
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          import os
+          import asyncpg
+
+          async def main() -> None:
+              url = os.environ["DATABASE_URL"].replace(
+                  "postgresql+asyncpg://", "postgresql://", 1
+              )
+              pw = os.environ["POSTGRES_APP_PASSWORD"]
+              conn = await asyncpg.connect(url)
+              try:
+                  ddl = await conn.fetchval(
+                      "SELECT format("
+                      "'ALTER ROLE proofrail_app WITH LOGIN NOSUPERUSER "
+                      "NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD %L', $1::text)",
+                      pw,
+                  )
+                  await conn.execute(ddl)
+              finally:
+                  await conn.close()
+
+          asyncio.run(main())
+          PY
 
       - name: Pytest (db)
         run: uv run pytest tests/db
