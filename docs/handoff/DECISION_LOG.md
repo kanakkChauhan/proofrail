@@ -74,3 +74,15 @@
 - **Reason:** Enforces least-privilege local/CI security boundaries, prevents unauthenticated S3 access, and keeps local Compose runnable before the worker module exists.
 - **Alternatives rejected:** Running SeaweedFS without `-s3.config`; granting `Admin` to the app S3 identity; storing DB role passwords in Alembic migrations; exposing Postgres/SeaweedFS on `0.0.0.0`.
 - **Consequences:** Existing local Postgres volumes require a one-time `ALTER ROLE` or `docker compose down -v`. Local check 2026-12-13: unauthenticated S3 request returned 403 and /status returned 200; `-s3.iam=false` remains UNVERIFIED.
+
+## D-009 - M2 Part B: authentication, sessions, rate limiting (2026-12-13)
+
+1. Session cookie `proofrail_session=<org_id>.<token>`: the server sets the tenant from org_id, then verifies sha256(token) against `sessions.token_hash` under normal RLS. No SECURITY DEFINER function. 8 h absolute, 30 min idle, HttpOnly, SameSite=Lax. CSRF token hashed in `sessions.csrf_hash`, header `X-CSRF-Token`, required on logout. Login is not CSRF-protected (no session yet).
+2. New table `rate_limits` (migration 0004, ENABLE + FORCE RLS, tenant_isolation, GRANT to proofrail_app). Lockout per normalized email: 10 failures in a 900 s window locks for 900 s. bucket_key is a SHA-256 hex digest, never the raw email.
+3. Login takes a row lock on the counter before verifying, so parallel guesses are serialized. Failed logins commit the counter and audit row, then raise; nothing queries after that commit because `set_tenant_context` is transaction-local. Locked attempts write no audit rows. Argon2 runs in a worker thread.
+4. New error code `UNAUTHENTICATED` (HTTP 401) and `AuthenticationError`; the frozen code-set test now expects 12 codes.
+5. `[tool.uv] exclude-newer = "2026-11-29T23:59:59Z"` enforces the 14-day rule on transitive packages. Locking it downgraded idna 3.22 -> 3.20 and opentelemetry-api 1.46.1 -> 1.45.2, which M0/M1 had let in too new. Bump the cutoff deliberately.
+6. argon2-cffi 25.1.0, library defaults in production (argon2id, m=65536, t=3, p=4); tests inject cheap parameters.
+7. Page limit 30 (spec value), replacing 20.
+
+Debt: (a) no IP-scoped lockout; client IP behind a proxy is unreliable, so X-Forwarded-For trust is deferred; (b) stale `rate_limits` rows need a cleanup job; (c) unknown-org login attempts cost an Argon2 verify and cannot be rate-limited per org; (d) real-commit test rows persist (audit_events is append-only).
