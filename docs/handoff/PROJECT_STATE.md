@@ -57,12 +57,12 @@ KNOWN BUGS AND DEBT
 OPEN QUESTIONS / ITEMS TO VERIFY
 - Confirm GitHub Actions CI green for M2-A (the CI step that sets the proofrail_app password has only run locally in a different form)
 - Untested: Docker init script on a FRESH Postgres volume; SeaweedFS -s3.iam=false is UNVERIFIED; S3 signed requests with the s3.json key are untested until M2-D
-- M2 inputs still needed: PDF library choice, page limit (spec 30 vs our 20), verified pins for python-multipart, boto3, Pillow, argon2-cffi
+- M2 decisions 2026-12-13: page limit 30 (spec); PDF library pypdfium2 5.15.2 over PyMuPDF (AGPL-3.0 or commercial per PyPI; ADR pending; word-bbox experiment is the first M2-D task). Verified pins: argon2-cffi 25.1.0 (M2-B), python-multipart 0.0.34, boto3 1.44.13, Pillow 13.0.0, pypdfium2 5.15.2 (M2-D). GitHub CI green on 41f11f1.
 - Verify `UNVERIFIED_GST_STATE_CODES` and authoritative GSTIN check-character algorithm in M3 (D-007)
 COSTS SO FAR
 - API spend this month: $0.00   Budget caps set: no (no paid APIs in M0–M1)
 NEXT EXACT TASK
-- Confirm GitHub CI is green for M2-A, then decide the PDF library and page limit, verify the M2 pins, and start M2-B (auth, sessions, CSRF).
+- M2-B (auth, sessions, CSRF, RBAC, rate limits): plan reviewed, files not yet written.
 RISKS TO WATCH
 - 8 GB RAM on Apple M2: keep local Docker stack lean (especially when adding object storage in M2)
 - Never run `pre-commit autoupdate` blindly (can downgrade Gitleaks `v8.30.1`)

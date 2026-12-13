@@ -43,7 +43,7 @@ class Settings(BaseSettings):
         "image/png",
         "image/jpeg",
     )
-    sandbox_max_pages: int = 20
+    sandbox_max_pages: int = 30
     sandbox_render_dpi: int = 150
     sandbox_max_pixels: int = 25_000_000
     sandbox_timeout_seconds: int = 60

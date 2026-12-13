@@ -50,7 +50,7 @@ def test_settings_defaults_isolated_from_dotenv(monkeypatch: pytest.MonkeyPatch)
     assert cfg.s3_raw_key_template == "orgs/{org_id}/raw/{sha256}"
     assert cfg.max_upload_bytes == 20_971_520
     assert cfg.allowed_upload_mimes == ("application/pdf", "image/png", "image/jpeg")
-    assert cfg.sandbox_max_pages == 20
+    assert cfg.sandbox_max_pages == 30
     assert cfg.sandbox_render_dpi == 150
     assert cfg.sandbox_max_pixels == 25_000_000
     assert cfg.sandbox_timeout_seconds == 60
