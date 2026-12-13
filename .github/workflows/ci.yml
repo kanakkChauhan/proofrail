@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   backend:
-    name: Backend (lint, type-check, unit test)
+    name: Backend (lint, type-check, unit & property test)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,8 +31,8 @@ jobs:
       - name: Mypy type-check
         run: uv run mypy app tests
 
-      - name: Pytest (unit)
-        run: uv run pytest tests/unit
+      - name: Pytest (unit and property)
+        run: uv run pytest tests/unit tests/property
 
   backend-db:
     name: Backend DB (migrations and Postgres tests)

@@ -7,7 +7,7 @@ down:
 	docker compose down
 
 test:
-	cd backend && uv run pytest tests/unit
+	cd backend && uv run pytest tests/unit tests/property
 	cd frontend && pnpm test
 
 test-db:

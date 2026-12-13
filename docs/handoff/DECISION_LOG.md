@@ -45,6 +45,21 @@
   3. Use fail-closed RLS policy `org_id = NULLIF(current_setting('app.org_id', true), '')::uuid` so unset `app.org_id` returns 0 rows on `SELECT` and rejects `INSERT`/`UPDATE`.
   4. `audit_events` uses `id uuid PK DEFAULT gen_random_uuid()`, global sequence `audit_events_seq_seq` (`nextval` fetched before hashing), `subject_id uuid NOT NULL` (use `org_id` with `subject_type = 'organization'` when an event has no narrower subject), `request_id text NOT NULL`, genesis `prev_hash = 32 zero bytes`, and `row_hash = SHA-256(b"proofrail-audit-v1" || prev_hash || canonical_json_utf8)` with UTC ISO-8601 microsecond `Z` timestamps set in Python.
   5. Enforce `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` immutability triggers on all 4 append-only tables.
+  6. **Test note (`TRUNCATE`):** `test_truncate_is_blocked_by_trigger` runs on a separate engine connection (4 parametrized cases) rather than the shared `db_session` fixture, because PostgreSQL rejects `TRUNCATE` before firing the trigger whenever the current transaction has pending deferred FK / trigger events from earlier inserts in the same transaction (`cannot TRUNCATE ... because it has pending trigger events`).
 - **Reason:** Proves real PostgreSQL RLS enforcement without adding extra DB credentials in M1, keeps audit chain verification deterministic across sequence gaps, and blocks every mutation path (including `TRUNCATE`) at the database layer.
 - **Alternatives rejected:** Testing RLS as superuser `proofrail`; error-raising `current_setting('app.org_id')` without `missing_ok`; requiring contiguous per-org `seq` numbers.
 - **Consequences:** Every future migration adding a table with `org_id` must enable + force RLS (guarded by `test_all_org_id_tables_have_rls_enabled_and_forced`). M2 will add login credentials for `proofrail_app` when FastAPI endpoints query Postgres.
+
+## D-007 (2026-12-13): M1 Part D Pure Domain Layer Conventions, Deferred GSTIN Checksum, and Error Codes
+- **Decision:**
+  1. `errors.py`: Define `DomainError` (`code`, `message`, `details`) with 10 spec error codes (`VALIDATION_ERROR`, `STALE_EVIDENCE`, `POLICY_MISSING`, `POLICY_AMBIGUOUS`, `ILLEGAL_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `FORBIDDEN`, `RATE_LIMITED`, `SENSITIVE_FIELD_USE_WORKFLOW`) plus `NOT_FOUND` (owner addition). Messages and `details` must never contain raw account numbers, PINs, or full sensitive identifiers—only lengths or reason codes.
+  2. `money.py`: Integer paise (`amount_paise: int`, negatives allowed), `ROUND_HALF_UP` via `Decimal`, strict rejection of `bool` and `float`, 3-letter uppercase ASCII `currency` with mismatch raising `ValidationError`, and `format_inr(symbol=True)` using Indian 2-2-3 digit grouping.
+  3. `indian_ids.py`:
+     - **GSTIN (M1):** Structure only (15 chars, 2-digit state code, 10-char PAN block, entity char `[1-9A-Z]`, 14th char `'Z'`, 15th char `[0-9A-Z]`). State code set `01`–`38`, `97`, `99` is **UNVERIFIED** and must be verified in M3. The 15th-character **check-character algorithm is deferred to M3** per Spec §24 and must be verified from an authoritative GSTN source before implementation (never written from memory).
+     - **PAN:** Format only `^[A-Z]{5}[0-9]{4}[A-Z]$` (no 4th-character restriction).
+     - **IFSC:** `^[A-Z]{4}0[A-Z0-9]{6}$` after uppercasing.
+     - **Bank account number:** ASCII digits only, configurable `min_len`/`max_len` defaulting to `9..18` (owner default; policy data will supply bounds in later milestones).
+  4. Run `tests/property` alongside `tests/unit` in `make test` and the CI `backend` job.
+- **Reason:** Keeps domain logic pure, strictly typed, and free of unverified checksum formulas while enforcing Security Principle #4 (no sensitive values in error payloads).
+- **Alternatives rejected:** Writing the GSTIN check-character algorithm from memory; using floats for money; hardcoding bank account length bounds without parameters.
+- **Consequences:** M3 must verify `UNVERIFIED_GST_STATE_CODES` and implement the verified GSTIN check-character algorithm before extraction/validation goes live.
