@@ -18,6 +18,7 @@ class ErrorCode(StrEnum):
     RATE_LIMITED = "RATE_LIMITED"
     SENSITIVE_FIELD_USE_WORKFLOW = "SENSITIVE_FIELD_USE_WORKFLOW"
     NOT_FOUND = "NOT_FOUND"
+    UNAUTHENTICATED = "UNAUTHENTICATED"
 
 
 class DomainError(Exception):
@@ -106,3 +107,9 @@ class NotFoundError(DomainError):
     """Requested domain entity does not exist."""
 
     default_code = ErrorCode.NOT_FOUND
+
+
+class AuthenticationError(DomainError):
+    """Credentials or session are missing, invalid, expired, or revoked."""
+
+    default_code = ErrorCode.UNAUTHENTICATED
