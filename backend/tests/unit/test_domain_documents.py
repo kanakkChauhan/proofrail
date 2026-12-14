@@ -1,10 +1,13 @@
 """Unit tests for pure upload validation and PDF geometry rules."""
 
+from uuid import UUID
+
 import pytest
 
 from app.domain.documents import (
     CharBox,
     WordBox,
+    build_raw_key,
     check_page_count,
     check_page_pixels,
     detect_kind,
@@ -120,3 +123,21 @@ def test_word_at_the_top_of_the_page_has_a_small_y() -> None:
     pixel = to_pixel_word(top_word, page_height_pt=842.0, dpi=150)
     assert pixel.y0 == 0.0
     assert 0.0 < pixel.y1 < 30.0
+
+
+ORG = UUID("12345678-1234-5678-1234-567812345678")
+TEMPLATE = "orgs/{org_id}/raw/{sha256}"
+
+
+def test_build_raw_key_uses_the_template() -> None:
+    digest = "ab" * 32
+    assert build_raw_key(TEMPLATE, ORG, digest) == f"orgs/{ORG}/raw/{digest}"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "ab" * 31, "AB" * 32, "../" + "a" * 61, "ab/" * 21 + "a", "g" * 64],
+)
+def test_build_raw_key_rejects_anything_but_lowercase_sha256_hex(bad: str) -> None:
+    with pytest.raises(ValidationError):
+        build_raw_key(TEMPLATE, ORG, bad)

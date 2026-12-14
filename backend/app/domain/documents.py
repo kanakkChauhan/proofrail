@@ -4,6 +4,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from app.domain.errors import (
     PayloadTooLargeError,
@@ -157,3 +158,17 @@ def to_pixel_word(word: WordBox, *, page_height_pt: float, dpi: int) -> PixelWor
         x1=round(word.right * scale, 2),
         y1=round((page_height_pt - word.bottom) * scale, 2),
     )
+
+
+_SHA256_HEX_CHARS = frozenset("0123456789abcdef")
+
+
+def build_raw_key(template: str, org_id: UUID, sha256_hex: str) -> str:
+    """Object-store key for an original upload, content-addressed by SHA-256.
+
+    Invariant: only a 64-character lowercase hex digest is accepted, so the key can
+    never contain path separators or traversal segments.
+    """
+    if len(sha256_hex) != 64 or not set(sha256_hex) <= _SHA256_HEX_CHARS:
+        raise ValidationError("Invalid content digest.", details={"reason": "bad_sha256"})
+    return template.format(org_id=org_id, sha256=sha256_hex)
