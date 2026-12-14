@@ -19,6 +19,8 @@ class ErrorCode(StrEnum):
     SENSITIVE_FIELD_USE_WORKFLOW = "SENSITIVE_FIELD_USE_WORKFLOW"
     NOT_FOUND = "NOT_FOUND"
     UNAUTHENTICATED = "UNAUTHENTICATED"
+    PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
+    UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
 
 
 class DomainError(Exception):
@@ -113,3 +115,15 @@ class AuthenticationError(DomainError):
     """Credentials or session are missing, invalid, expired, or revoked."""
 
     default_code = ErrorCode.UNAUTHENTICATED
+
+
+class PayloadTooLargeError(DomainError):
+    """Uploaded content exceeds the configured size limit."""
+
+    default_code = ErrorCode.PAYLOAD_TOO_LARGE
+
+
+class UnsupportedMediaTypeError(DomainError):
+    """Uploaded content is not one of the allowed file types."""
+
+    default_code = ErrorCode.UNSUPPORTED_MEDIA_TYPE
