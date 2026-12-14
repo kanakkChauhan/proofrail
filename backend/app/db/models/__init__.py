@@ -19,6 +19,7 @@ from app.db.models.identity import (
     User,
     UserRole,
 )
+from app.db.models.jobs import Job
 from app.db.models.rate_limits import RateLimit
 from app.db.models.transactions import (
     GoodsReceipt,
@@ -51,6 +52,7 @@ __all__ = [
     "Invoice",
     "InvoiceLine",
     "InvoiceVersion",
+    "Job",
     "Organization",
     "POLine",
     "Permission",
