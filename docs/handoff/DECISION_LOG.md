@@ -86,3 +86,16 @@
 7. Page limit 30 (spec value), replacing 20.
 
 Debt: (a) no IP-scoped lockout; client IP behind a proxy is unreliable, so X-Forwarded-For trust is deferred; (b) stale `rate_limits` rows need a cleanup job; (c) unknown-org login attempts cost an Argon2 verify and cannot be rate-limited per org; (d) real-commit test rows persist (audit_events is append-only).
+
+## D-010 - M2 Part C: job queue and worker (2026-12-14)
+
+1. `jobs` table (migration 0005) per spec section 10.7, plus `org_id` with ENABLE + FORCE RLS and the tenant_isolation policy. The partial unique dedupe index is scoped per org: (org_id, kind, dedupe_key) while state is queued or running.
+2. The only cross-org operation is `claim_next_job(worker, lease_seconds, kinds)`: SECURITY DEFINER, `search_path = pg_catalog, public`, EXECUTE revoked from PUBLIC and granted to proofrail_app only, returns (job_id, org_id, kind) only. FOR UPDATE SKIP LOCKED; expired leases are reclaimed; an expired lease with no attempts left marks the job dead. Verified locally where the owner is a superuser with BYPASSRLS; managed Postgres may not allow that (UNVERIFIED, check at M17).
+3. Every write after a claim (heartbeat, complete, fail) is fenced on worker id, attempt number and state running, so a worker that lost its lease cannot overwrite the new owner. If a heartbeat fails the handler is cancelled and nothing is written.
+4. Failure rows store only the exception class name; PermanentJobError messages (written by our own code) are stored and skip retries. Backoff is 5 s x 2^(attempts-1), capped at 3600 s, jittered to 50-100 percent; after max_attempts the job is dead (dead-letter).
+5. Transactional outbox is deferred out of M2: enqueue is atomic with the caller's transaction because jobs live in the same database. The outbox returns with the first external side effect (ERP or payment calls). Deviation from the spec M2 listing.
+6. A worker claims only kinds it has handlers for. Handlers register in app/workers/runner.py (empty until M2-D).
+7. Config: job_heartbeat_seconds is now a float; new job_poll_interval_seconds (1.0).
+8. Verified: killing a worker with SIGKILL mid-job leaves the job running until the lease expires, then another worker claims it as attempt 2 (spec M2 acceptance).
+
+Debt: (a) the API and worker share the proofrail_app role, so API code could call claim_next_job (it returns ids only); a dedicated worker role comes later; (b) finished jobs (done/dead/failed) are never purged; (c) no metrics or queue-depth endpoint yet; (d) job runner tests commit real rows and clean up after themselves.

@@ -1,6 +1,6 @@
 PROJECT_STATE (update at every checkpoint)
 Date/time of last update: 2026-12-13 19:45 IST
-Current milestone: M2 - Ingestion   Status: in progress (Parts A and B done locally; CI for B pending)
+Current milestone: M2 - Ingestion   Status: in progress (Parts A, B and C done; M2-D next)
 Checkpoint reached (C1-C5): none (C1 not yet reached)
 COMPLETED WORK
 - M0: Repository skeleton (§23.2, 52 empty dirs with .gitkeep), Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), `deploy/Dockerfile.api` and `deploy/Dockerfile.web`, GNU Make 3.81 `Makefile` (created via `printf '%b'`), minimal FastAPI `GET /healthz` + `pytest`, minimal Vite/React 18/strict TS frontend + `vitest`, `.pre-commit-config.yaml`, GitHub Actions CI (`ci.yml`), `README.md`, `ADR-0001`, `ADR-0002`, `DECISION_LOG.md` (`D-001`, `D-002`). Committed and pushed to `main`; CI green.
@@ -62,7 +62,7 @@ OPEN QUESTIONS / ITEMS TO VERIFY
 COSTS SO FAR
 - API spend this month: $0.00   Budget caps set: no (no paid APIs in M0–M1)
 NEXT EXACT TASK
-- Push M2-B, confirm CI green, then plan M2-C (job queue and worker): narrow SECURITY DEFINER claim_next_job, outbox decision, lease-recovery test.
+- M2-D: first the pypdfium2 word-bounding-box experiment and ADR (PDF library), then add python-multipart, boto3, Pillow, pypdfium2 (verify uv lock with exclude-newer), ObjectStore interface, upload API, sandboxed rasterise, document handler registered in app/workers/runner.py.
 RISKS TO WATCH
 - 8 GB RAM on Apple M2: keep local Docker stack lean (especially when adding object storage in M2)
 - Never run `pre-commit autoupdate` blindly (can downgrade Gitleaks `v8.30.1`)
