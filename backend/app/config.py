@@ -61,8 +61,9 @@ class Settings(BaseSettings):
 
     # PostgreSQL job queue (D-008)
     job_lease_seconds: int = 60
-    job_heartbeat_seconds: int = 20
+    job_heartbeat_seconds: float = 20.0
     job_max_attempts: int = 5
+    job_poll_interval_seconds: float = 1.0
 
 
 @lru_cache(maxsize=1)

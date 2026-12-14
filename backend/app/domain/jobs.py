@@ -38,3 +38,11 @@ def failure_outcome(attempts: int, max_attempts: int, *, retryable: bool) -> Fai
     if not retryable:
         return "failed"
     return "retry" if attempts < max_attempts else "dead"
+
+
+class PermanentJobError(Exception):
+    """Raised by a handler for a failure that retrying cannot fix.
+
+    The message is stored in jobs.last_error, so it must never contain secrets,
+    PINs, or raw account numbers.
+    """

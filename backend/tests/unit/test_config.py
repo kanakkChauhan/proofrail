@@ -29,6 +29,7 @@ _SETTING_ENV_VARS = (
     "JOB_LEASE_SECONDS",
     "JOB_HEARTBEAT_SECONDS",
     "JOB_MAX_ATTEMPTS",
+    "JOB_POLL_INTERVAL_SECONDS",
 )
 
 
@@ -62,6 +63,7 @@ def test_settings_defaults_isolated_from_dotenv(monkeypatch: pytest.MonkeyPatch)
     assert cfg.job_lease_seconds == 60
     assert cfg.job_heartbeat_seconds == 20
     assert cfg.job_max_attempts == 5
+    assert cfg.job_poll_interval_seconds == 1.0
 
 
 def test_secret_fields_are_masked_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
