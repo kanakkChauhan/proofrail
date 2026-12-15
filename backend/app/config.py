@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     sandbox_render_dpi: int = 150
     sandbox_max_pixels: int = 25_000_000
     sandbox_timeout_seconds: int = 60
+    sandbox_cpu_seconds: int = 30
+    sandbox_memory_mb: int = 2048
 
     # Auth, sessions, and CSRF (D-008)
     session_absolute_ttl_seconds: int = 28_800

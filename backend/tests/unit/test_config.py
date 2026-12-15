@@ -20,6 +20,8 @@ _SETTING_ENV_VARS = (
     "SANDBOX_RENDER_DPI",
     "SANDBOX_MAX_PIXELS",
     "SANDBOX_TIMEOUT_SECONDS",
+    "SANDBOX_CPU_SECONDS",
+    "SANDBOX_MEMORY_MB",
     "SESSION_ABSOLUTE_TTL_SECONDS",
     "SESSION_IDLE_TTL_SECONDS",
     "SESSION_COOKIE_NAME",
@@ -55,6 +57,8 @@ def test_settings_defaults_isolated_from_dotenv(monkeypatch: pytest.MonkeyPatch)
     assert cfg.sandbox_render_dpi == 150
     assert cfg.sandbox_max_pixels == 25_000_000
     assert cfg.sandbox_timeout_seconds == 60
+    assert cfg.sandbox_cpu_seconds == 30
+    assert cfg.sandbox_memory_mb == 2048
     assert cfg.session_absolute_ttl_seconds == 28_800
     assert cfg.session_idle_ttl_seconds == 1_800
     assert cfg.session_cookie_samesite == "lax"

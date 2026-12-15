@@ -105,12 +105,19 @@ def check_page_count(page_count: int, max_pages: int) -> None:
     if page_count > max_pages:
         raise ValidationError(
             "Document has too many pages.",
-            details={"max_pages": max_pages, "page_count": page_count},
+            details={
+                "reason": "too_many_pages",
+                "max_pages": max_pages,
+                "page_count": page_count,
+            },
         )
 
 
 def render_size_px(width_pt: float, height_pt: float, dpi: int) -> tuple[int, int]:
     """Rendered size in pixels for a page of the given size in points."""
+    finite = math.isfinite(width_pt) and math.isfinite(height_pt)
+    if not finite or width_pt <= 0 or height_pt <= 0:
+        raise ValidationError("Page size is invalid.", details={"reason": "bad_page_size"})
     scale = dpi / POINTS_PER_INCH
     return math.ceil(width_pt * scale), math.ceil(height_pt * scale)
 
@@ -120,42 +127,74 @@ def check_page_pixels(width_px: int, height_px: int, max_pixels: int) -> None:
     if width_px * height_px > max_pixels:
         raise ValidationError(
             "Page is too large to render safely.",
-            details={"max_pixels": max_pixels},
+            details={"reason": "page_too_large", "max_pixels": max_pixels},
         )
 
 
+def _union_box(
+    box: tuple[float, float, float, float] | None,
+    c: CharBox,
+) -> tuple[float, float, float, float]:
+    if box is None:
+        return (c.left, c.bottom, c.right, c.top)
+    return (
+        min(box[0], c.left),
+        min(box[1], c.bottom),
+        max(box[2], c.right),
+        max(box[3], c.top),
+    )
+
+
+def _emit_word(
+    words: list[WordBox],
+    text: list[str],
+    box: tuple[float, float, float, float] | None,
+) -> None:
+    if text and box is not None:
+        words.append(WordBox("".join(text), box[0], box[1], box[2], box[3]))
+
+
 def group_words(chars: Sequence[CharBox]) -> list[WordBox]:
-    """Group characters into words, splitting on whitespace; a word's box is the union."""
+    """Group characters into words split on whitespace; the box is the union of char boxes.
+
+    Characters with a degenerate box (zero or negative area) keep their place in the word's
+    text but do not contribute to its box; a word with no usable box is dropped, because a
+    wrong evidence box is worse than none.
+    """
     words: list[WordBox] = []
-    current: list[str] = []
-    left = bottom = right = top = 0.0
+    text: list[str] = []
+    box: tuple[float, float, float, float] | None = None
     for c in chars:
         if c.char.strip() == "":
-            if current:
-                words.append(WordBox("".join(current), left, bottom, right, top))
-                current = []
+            _emit_word(words, text, box)
+            text, box = [], None
             continue
-        if not current:
-            left, bottom, right, top = c.left, c.bottom, c.right, c.top
-        else:
-            left = min(left, c.left)
-            bottom = min(bottom, c.bottom)
-            right = max(right, c.right)
-            top = max(top, c.top)
-        current.append(c.char)
-    if current:
-        words.append(WordBox("".join(current), left, bottom, right, top))
+        text.append(c.char)
+        if c.right > c.left and c.top > c.bottom:
+            box = _union_box(box, c)
+    _emit_word(words, text, box)
     return words
 
 
-def to_pixel_word(word: WordBox, *, page_height_pt: float, dpi: int) -> PixelWord:
-    """Convert a point-space word box to a pixel box: scale by dpi/72 and flip the y-axis."""
+def to_pixel_word(
+    word: WordBox,
+    *,
+    page_height_pt: float,
+    dpi: int,
+    page_left_pt: float = 0.0,
+) -> PixelWord:
+    """Convert a point-space word box to a pixel box: scale by dpi/72 and flip the y-axis.
+
+    `page_height_pt` is the y coordinate of the page's top edge in point space (the page
+    height when the lower-left corner is the origin); `page_left_pt` is the x coordinate of
+    its left edge.
+    """
     scale = dpi / POINTS_PER_INCH
     return PixelWord(
         text=word.text,
-        x0=round(word.left * scale, 2),
+        x0=round((word.left - page_left_pt) * scale, 2),
         y0=round((page_height_pt - word.top) * scale, 2),
-        x1=round(word.right * scale, 2),
+        x1=round((word.right - page_left_pt) * scale, 2),
         y1=round((page_height_pt - word.bottom) * scale, 2),
     )
 

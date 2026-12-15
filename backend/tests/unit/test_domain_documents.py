@@ -141,3 +141,43 @@ def test_build_raw_key_uses_the_template() -> None:
 def test_build_raw_key_rejects_anything_but_lowercase_sha256_hex(bad: str) -> None:
     with pytest.raises(ValidationError):
         build_raw_key(TEMPLATE, ORG, bad)
+
+
+def test_degenerate_char_boxes_do_not_distort_the_word_box() -> None:
+    chars = [
+        CharBox("a", 10.0, 0.0, 18.0, 10.0),
+        CharBox("b", 0.0, 0.0, 0.0, 0.0),
+        CharBox("c", 30.0, 0.0, 38.0, 10.0),
+    ]
+    words = group_words(chars)
+    assert [w.text for w in words] == ["abc"]
+    assert (words[0].left, words[0].right) == (10.0, 38.0)
+
+
+def test_word_without_any_usable_box_is_dropped() -> None:
+    assert group_words([CharBox("x", 0.0, 0.0, 0.0, 0.0)]) == []
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(0.0, 10.0), (-1.0, 10.0), (float("nan"), 10.0), (10.0, float("inf"))],
+)
+def test_render_size_rejects_invalid_page_sizes(width: float, height: float) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        render_size_px(width, height, 150)
+    assert excinfo.value.details["reason"] == "bad_page_size"
+
+
+def test_limit_errors_carry_machine_readable_reasons() -> None:
+    with pytest.raises(ValidationError) as pages:
+        check_page_count(31, 30)
+    assert pages.value.details["reason"] == "too_many_pages"
+    with pytest.raises(ValidationError) as pixels:
+        check_page_pixels(5001, 5000, 25_000_000)
+    assert pixels.value.details["reason"] == "page_too_large"
+
+
+def test_to_pixel_word_applies_a_page_origin_offset() -> None:
+    word = WordBox("x", left=60.0, bottom=50.0, right=80.0, top=70.0)
+    shifted = to_pixel_word(word, page_height_pt=120.0, page_left_pt=50.0, dpi=72)
+    assert (shifted.x0, shifted.y0, shifted.x1, shifted.y1) == (10.0, 50.0, 30.0, 70.0)
