@@ -21,6 +21,7 @@ class ErrorCode(StrEnum):
     UNAUTHENTICATED = "UNAUTHENTICATED"
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
+    DEPENDENCY_UNAVAILABLE = "DEPENDENCY_UNAVAILABLE"
 
 
 class DomainError(Exception):
@@ -127,3 +128,9 @@ class UnsupportedMediaTypeError(DomainError):
     """Uploaded content is not one of the allowed file types."""
 
     default_code = ErrorCode.UNSUPPORTED_MEDIA_TYPE
+
+
+class DependencyUnavailableError(DomainError):
+    """A required backing service (such as object storage) is unavailable."""
+
+    default_code = ErrorCode.DEPENDENCY_UNAVAILABLE

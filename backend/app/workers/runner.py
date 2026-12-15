@@ -9,7 +9,10 @@ from uuid import uuid4
 
 from app.config import get_settings
 from app.db.session import build_engine, build_session_factory
+from app.domain.documents import INGEST_JOB_KIND
+from app.services.ingest import DocumentIngestor
 from app.services.jobs import JobRunner
+from app.storage.object_store import S3ObjectStore
 
 logger = logging.getLogger("proofrail.worker")
 
@@ -19,16 +22,19 @@ def make_worker_id() -> str:
     return f"{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:6]}"
 
 
-def register_handlers(runner: JobRunner) -> None:
-    """Register job handlers. M2 Part D adds the document ingestion handler here."""
+def register_handlers(runner: JobRunner, ingestor: DocumentIngestor) -> None:
+    """Register the job handlers this worker can process."""
+    runner.register(INGEST_JOB_KIND, ingestor.handle)
 
 
 async def main() -> None:
     """Connect as proofrail_app and process jobs until SIGINT or SIGTERM."""
     settings = get_settings()
     engine = build_engine(settings.app_database_url.get_secret_value())
-    runner = JobRunner(build_session_factory(engine), settings, make_worker_id())
-    register_handlers(runner)
+    factory = build_session_factory(engine)
+    runner = JobRunner(factory, settings, make_worker_id())
+    store = S3ObjectStore.from_settings(settings)
+    register_handlers(runner, DocumentIngestor(factory, settings, store))
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

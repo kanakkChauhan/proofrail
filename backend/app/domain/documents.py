@@ -211,3 +211,32 @@ def build_raw_key(template: str, org_id: UUID, sha256_hex: str) -> str:
     if len(sha256_hex) != 64 or not set(sha256_hex) <= _SHA256_HEX_CHARS:
         raise ValidationError("Invalid content digest.", details={"reason": "bad_sha256"})
     return template.format(org_id=org_id, sha256=sha256_hex)
+
+
+INGEST_JOB_KIND = "document.ingest"
+UPLOAD_DOC_TYPES = frozenset({"invoice", "po", "grn", "policy_source", "other"})
+_KIND_BY_MIME: dict[str, DocumentKind] = {mime: kind for kind, mime in MIME_BY_KIND.items()}
+
+
+def check_doc_type(doc_type: str) -> None:
+    """Reject document types that cannot be uploaded through the file endpoint."""
+    if doc_type not in UPLOAD_DOC_TYPES:
+        raise ValidationError(
+            "Unsupported document type.",
+            details={"reason": "bad_doc_type", "allowed": sorted(UPLOAD_DOC_TYPES)},
+        )
+
+
+def kind_for_mime(mime: str) -> DocumentKind:
+    """Map a stored MIME type back to a document kind."""
+    kind = _KIND_BY_MIME.get(mime)
+    if kind is None:
+        raise ValidationError("Unsupported stored file type.", details={"reason": "bad_mime"})
+    return kind
+
+
+def build_page_key(org_id: UUID, version_id: UUID, page_no: int) -> str:
+    """Object-store key for a rendered page image of a document version."""
+    if page_no < 1:
+        raise ValidationError("Invalid page number.", details={"reason": "bad_page_no"})
+    return f"orgs/{org_id}/pages/{version_id}/{page_no:03d}.png"

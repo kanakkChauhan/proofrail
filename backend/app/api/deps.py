@@ -12,6 +12,7 @@ from app.domain.auth import Principal
 from app.domain.errors import ForbiddenError
 from app.security.tokens import verify_token
 from app.services.auth import AuthService
+from app.services.documents import DocumentService
 
 REQUEST_ID_MAX_LENGTH = 64
 
@@ -71,3 +72,12 @@ def require_permission(permission: str) -> Callable[..., Principal]:
         return principal
 
     return checker
+
+
+def get_document_service(request: Request) -> DocumentService:
+    """Return the application's DocumentService."""
+    service: DocumentService = request.app.state.document_service
+    return service
+
+
+DocSvc = Annotated[DocumentService, Depends(get_document_service)]

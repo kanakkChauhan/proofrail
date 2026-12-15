@@ -6,12 +6,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.errors import domain_error_handler
+from app.api.middleware import MULTIPART_OVERHEAD_BYTES, ContentLengthLimitMiddleware
 from app.api.v1.auth import router as auth_router
+from app.api.v1.documents import router as documents_router
 from app.config import get_settings
 from app.db.session import build_engine, build_session_factory
 from app.domain.errors import DomainError
 from app.security.passwords import PasswordService
 from app.services.auth import AuthService
+from app.services.documents import DocumentService
+from app.services.jobs import JobRunner
+from app.storage.object_store import S3ObjectStore
 
 
 @asynccontextmanager
@@ -23,9 +28,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     settings = get_settings()
     engine = build_engine(settings.app_database_url.get_secret_value())
+    factory = build_session_factory(engine)
     app.state.engine = engine
-    app.state.session_factory = build_session_factory(engine)
+    app.state.session_factory = factory
     app.state.auth_service = AuthService(settings, PasswordService())
+    app.state.document_service = DocumentService(
+        settings,
+        S3ObjectStore.from_settings(settings),
+        JobRunner(factory, settings, "api"),
+    )
     try:
         yield
     finally:
@@ -33,8 +44,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Proofrail API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    ContentLengthLimitMiddleware,
+    max_bytes=get_settings().max_upload_bytes + MULTIPART_OVERHEAD_BYTES,
+    path_prefix="/api/v1/documents",
+)
 app.add_exception_handler(DomainError, domain_error_handler)
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(documents_router, prefix="/api/v1")
 
 
 @app.get("/healthz")
