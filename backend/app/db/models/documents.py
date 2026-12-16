@@ -153,8 +153,14 @@ class DocumentPage(Base):
     image_key: Mapped[str] = mapped_column(Text, nullable=False)
     width_px: Mapped[int] = mapped_column(Integer, nullable=False)
     height_px: Mapped[int] = mapped_column(Integer, nullable=False)
-    text_words: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(JSONB, nullable=True)
-    ocr_words: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(JSONB, nullable=True)
+    text_words: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
+    ocr_words: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
     phash: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

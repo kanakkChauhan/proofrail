@@ -247,3 +247,20 @@ async def test_missing_version_and_bad_payload_are_permanent_failures(env: Env) 
     )
     with pytest.raises(PermanentJobError):
         await env.ingestor.handle(broken)
+
+
+async def test_page_without_a_text_layer_is_stored_as_sql_null(env: Env) -> None:
+    """None must be SQL NULL, not a JSON null: NULL means no text layer, [] means no words."""
+    upload = await _upload(env, png_bytes())
+    assert await env.runner.run_once() is True
+    async with env.admin() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT text_words IS NULL AS is_null FROM document_pages "
+                    "WHERE document_version_id = :v"
+                ),
+                {"v": upload.version_id},
+            )
+        ).one()
+    assert row.is_null is True

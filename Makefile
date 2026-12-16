@@ -21,4 +21,4 @@ migrate:
 	cd backend && uv run alembic upgrade head
 
 seed:
-	@echo "not yet implemented"
+	cd backend && PYTHONPATH=. uv run python ../scripts/seed_dev.py

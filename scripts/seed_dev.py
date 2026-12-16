@@ -1,0 +1,109 @@
+"""Create or refresh a local development org, user and document permissions. Dev only.
+
+Run with `make seed`. Needs the superuser DATABASE_URL (proofrail_app cannot insert
+organizations) and refuses to run against anything but localhost.
+The password comes from DEV_SEED_PASSWORD; if unset and the user is new, one is generated
+and printed once. Nothing secret is stored in this file.
+"""
+
+import asyncio
+import os
+import secrets
+
+from sqlalchemy import select, text
+
+from app.config import get_settings
+from app.db.models.identity import Organization, User
+from app.db.session import build_engine, build_session_factory
+from app.security.passwords import PasswordService
+
+ORG_SLUG = "dev-org"
+EMAIL = "clerk@dev.proofrail.invalid"
+USER_ROLE = "clerk"
+PERMISSIONS = {
+    "document.upload": "Upload documents",
+    "document.read": "Read documents and their processing status",
+}
+GRANT_TO_ROLES = ("clerk", "org_admin")
+
+
+async def main() -> None:
+    url = get_settings().database_url
+    if "@localhost" not in url and "@127.0.0.1" not in url:
+        raise SystemExit("refusing to seed: DATABASE_URL is not a local database")
+
+    engine = build_engine()
+    factory = build_session_factory(engine)
+    passwords = PasswordService()
+    supplied = os.environ.get("DEV_SEED_PASSWORD")
+    generated: str | None = None
+    try:
+        async with factory() as session:
+            org = (
+                await session.execute(select(Organization).where(Organization.slug == ORG_SLUG))
+            ).scalar_one_or_none()
+            if org is None:
+                org = Organization(name="Dev Org", slug=ORG_SLUG)
+                session.add(org)
+                await session.flush()
+
+            for key, description in PERMISSIONS.items():
+                await session.execute(
+                    text(
+                        "INSERT INTO public.permissions (key, description) "
+                        "VALUES (:k, :d) ON CONFLICT DO NOTHING"
+                    ),
+                    {"k": key, "d": description},
+                )
+                for role in GRANT_TO_ROLES:
+                    await session.execute(
+                        text(
+                            "INSERT INTO public.role_permissions (role_key, permission_key) "
+                            "VALUES (:r, :p) ON CONFLICT DO NOTHING"
+                        ),
+                        {"r": role, "p": key},
+                    )
+
+            user = (
+                await session.execute(
+                    select(User).where(User.org_id == org.id, User.email == EMAIL)
+                )
+            ).scalar_one_or_none()
+            if user is None:
+                password = supplied or secrets.token_urlsafe(12)
+                generated = None if supplied else password
+                user = User(
+                    org_id=org.id,
+                    email=EMAIL,
+                    display_name="Dev Clerk",
+                    password_hash=passwords.hash_password(password),
+                    status="active",
+                )
+                session.add(user)
+                await session.flush()
+            elif supplied:
+                user.password_hash = passwords.hash_password(supplied)
+
+            await session.execute(
+                text(
+                    "INSERT INTO public.user_roles (org_id, user_id, role_key) "
+                    "VALUES (:o, :u, :r) ON CONFLICT DO NOTHING"
+                ),
+                {"o": org.id, "u": user.id, "r": USER_ROLE},
+            )
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+    print(f"dev org slug : {ORG_SLUG}")
+    print(f"dev user     : {EMAIL} (role {USER_ROLE})")
+    if generated is not None:
+        print(f"generated password (shown once): {generated}")
+    elif supplied:
+        print("password     : taken from DEV_SEED_PASSWORD")
+    else:
+        print("password     : unchanged (user already existed)")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
