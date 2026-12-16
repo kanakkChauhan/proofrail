@@ -1,6 +1,6 @@
 PROJECT_STATE (update at every checkpoint)
 Date/time of last update: 2026-12-13 19:45 IST
-Current milestone: M2 - Ingestion   Status: in progress (Parts A, B and C done; M2-D next)
+Current milestone: M2 - Ingestion   Status: done (acceptance verified locally 2026-12-16); M3 next
 Checkpoint reached (C1-C5): none (C1 not yet reached)
 COMPLETED WORK
 - M0: Repository skeleton (§23.2, 52 empty dirs with .gitkeep), Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), `deploy/Dockerfile.api` and `deploy/Dockerfile.web`, GNU Make 3.81 `Makefile` (created via `printf '%b'`), minimal FastAPI `GET /healthz` + `pytest`, minimal Vite/React 18/strict TS frontend + `vitest`, `.pre-commit-config.yaml`, GitHub Actions CI (`ci.yml`), `README.md`, `ADR-0001`, `ADR-0002`, `DECISION_LOG.md` (`D-001`, `D-002`). Committed and pushed to `main`; CI green.
@@ -10,6 +10,7 @@ COMPLETED WORK
 - M1 Part D1: Pure domain layer (`app/domain/__init__.py`, `errors.py`, `money.py`, `indian_ids.py`), unit tests (`test_domain_errors.py`, `test_domain_money.py`, `test_domain_indian_ids.py`), Hypothesis property tests (`tests/property/test_domain_properties.py`), `D-007`, `Makefile` and `ci.yml` updated to run `tests/property`.
 - M1 Part E: `tests/db/test_part_e_hardening.py` (audit append/verify and cross-tenant block under `proofrail_app`, `tenant_isolation` policy check across all `org_id` tables) and verified `alembic downgrade 0002_m1_part_b` -> `alembic upgrade head` -> `0003_m1_part_c (head)` against real Postgres.
 - M2 Part A (verified locally 2026-12-13): deploy/postgres/init-app-role.sh, deploy/seaweedfs/s3.json, .gitleaks.toml, deploy/Dockerfile.worker, docker-compose.yml (seaweedfs; worker under profiles; 127.0.0.1 binds), config.py (SecretStr + M2 defaults), test_config.py, ci.yml proofrail_app LOGIN step, .env.example, ADR-0003, D-008.
+- M2 done (D-009, D-010, D-011): auth and sessions, rate limits, jobs queue and worker, object store, sandboxed rasterise, upload and ingestion, dev seed (make seed). Backend: 168 unit tests, 89 DB tests.
 REPOSITORY STATE
 - Branch: main                Last commit: `6ef541c` (origin/main synced; M2-A changes uncommitted at time of writing)
 - Directory changes since the spec tree (additions or removals): added repo-root `.dockerignore` (small M0 addition); `docs/handoff/SPEC_v1.0.1.md` managed by owner
@@ -62,7 +63,7 @@ OPEN QUESTIONS / ITEMS TO VERIFY
 COSTS SO FAR
 - API spend this month: $0.00   Budget caps set: no (no paid APIs in M0–M1)
 NEXT EXACT TASK
-- M2-D: first the pypdfium2 word-bounding-box experiment and ADR (PDF library), then add python-multipart, boto3, Pillow, pypdfium2 (verify uv lock with exclude-newer), ObjectStore interface, upload API, sandboxed rasterise, document handler registered in app/workers/runner.py.
+- M3: paste the M3 entries from sections 19.3 and 23.3 of the spec (docs/handoff), then plan and build it.
 RISKS TO WATCH
 - 8 GB RAM on Apple M2: keep local Docker stack lean (especially when adding object storage in M2)
 - Never run `pre-commit autoupdate` blindly (can downgrade Gitleaks `v8.30.1`)
