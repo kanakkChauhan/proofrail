@@ -32,6 +32,9 @@ _SETTING_ENV_VARS = (
     "JOB_HEARTBEAT_SECONDS",
     "JOB_MAX_ATTEMPTS",
     "JOB_POLL_INTERVAL_SECONDS",
+    "AI_REAL_CALLS_ENABLED",
+    "AI_MONTHLY_BUDGET_MICRO_USD",
+    "AI_EXTRACTION_MAX_OUTPUT_TOKENS",
 )
 
 
@@ -68,6 +71,9 @@ def test_settings_defaults_isolated_from_dotenv(monkeypatch: pytest.MonkeyPatch)
     assert cfg.job_heartbeat_seconds == 20
     assert cfg.job_max_attempts == 5
     assert cfg.job_poll_interval_seconds == 1.0
+    assert cfg.ai_real_calls_enabled is False
+    assert cfg.ai_monthly_budget_micro_usd == 5_000_000
+    assert cfg.ai_extraction_max_output_tokens == 4096
 
 
 def test_secret_fields_are_masked_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:

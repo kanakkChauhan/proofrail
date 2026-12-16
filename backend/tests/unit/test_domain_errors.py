@@ -18,7 +18,7 @@ from app.domain.errors import (
 
 
 def test_error_codes_match_frozen_set() -> None:
-    """All 15 spec + owner error codes exist with exact string values."""
+    """All 16 spec + owner error codes exist with exact string values."""
     expected = {
         "VALIDATION_ERROR",
         "STALE_EVIDENCE",
@@ -35,6 +35,7 @@ def test_error_codes_match_frozen_set() -> None:
         "PAYLOAD_TOO_LARGE",
         "UNSUPPORTED_MEDIA_TYPE",
         "DEPENDENCY_UNAVAILABLE",
+        "BUDGET_EXCEEDED",
     }
     assert {code.value for code in ErrorCode} == expected
 

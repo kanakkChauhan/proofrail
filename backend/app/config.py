@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     job_max_attempts: int = 5
     job_poll_interval_seconds: float = 1.0
 
+    # Model calls (M3): real calls are opt-in and capped; 5_000_000 micro-USD = USD 5
+    ai_real_calls_enabled: bool = False
+    ai_monthly_budget_micro_usd: int = 5_000_000
+    ai_extraction_max_output_tokens: int = 4096
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

@@ -22,6 +22,7 @@ class ErrorCode(StrEnum):
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
     DEPENDENCY_UNAVAILABLE = "DEPENDENCY_UNAVAILABLE"
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
 
 
 class DomainError(Exception):
@@ -134,3 +135,9 @@ class DependencyUnavailableError(DomainError):
     """A required backing service (such as object storage) is unavailable."""
 
     default_code = ErrorCode.DEPENDENCY_UNAVAILABLE
+
+
+class BudgetExceededError(DomainError):
+    """A model call would push spending past the configured budget."""
+
+    default_code = ErrorCode.BUDGET_EXCEEDED
