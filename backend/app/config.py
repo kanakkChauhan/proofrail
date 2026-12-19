@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     ai_extraction_max_output_tokens: int = 4096
     ai_gateway: Literal["rule_based", "gemini"] = "rule_based"
     ai_extraction_model_id: str = "rule-based-b1"
+    gemini_api_key: SecretStr | None = None
+    ai_allow_provider_data_use: bool = False
+    ai_gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    ai_request_timeout_seconds: float = 60.0
     # UNVERIFIED prices: left at zero until verified from the provider (M3-F)
     ai_input_micro_usd_per_mtok: int = 0
     ai_output_micro_usd_per_mtok: int = 0

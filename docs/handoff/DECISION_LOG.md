@@ -127,3 +127,13 @@ Debt: (a) bodies without Content-Length are not limited by the app (the reverse 
 8. Three-way matching rules (pure) exist but are not wired into the pipeline yet.
 
 Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded to paise on storage; (c) unparseable line numbers stored as 0; (d) per-tenant budget; (e) no extraction fixtures or evaluation yet.
+
+
+## D-013 - M3-F: Gemini gateway, vision, evaluation (2026-12-19)
+
+1. No paid spend: the project uses the Gemini free tier or nothing. Real calls stay off by default and need three opt-ins (AI_REAL_CALLS_ENABLED, GEMINI_API_KEY, AI_ALLOW_PROVIDER_DATA_USE).
+2. Google's pricing page says free-tier content may be used to improve its products. Therefore only synthetic data (the evaluation fixtures) may be sent on the free tier; real invoices never are. Production extraction of real documents stays on the text-layer pipeline with the rule-based extractor until a paid tier (content not used for training) is affordable.
+3. Transport is REST over httpx (moved to main dependencies); no SDK. Errors carry reason codes only; the key is sent in a header and never logged.
+4. Model IDs seen in the docs on 2026-12-19: gemini-3.5-flash, gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.7-flash, gemini-3.8-flash. I could not map prices or free-tier availability to a specific model from the page text, so prices stay 0 and UNVERIFIED; the model ID is configuration (default gemini-3.5-flash in the CLI). UNVERIFIED against the live API: the responseJsonSchema field name.
+5. Vision extraction (pages with no text layer) transcribes images but every value is unanchored, so the risk rules force REVIEW. Wiring it into the document.extract job is pending.
+6. Evaluation: 11 hand-labelled synthetic fixtures, offline baseline report in docs/evaluation. Metrics: tier accuracy, fixture pass rate, header field accuracy, unanchored rate, cost.

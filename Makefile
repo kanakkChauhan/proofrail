@@ -22,3 +22,6 @@ migrate:
 
 seed:
 	cd backend && PYTHONPATH=. uv run python ../scripts/seed_dev.py
+
+eval-extraction:
+	cd backend && PYTHONPATH=. uv run python ../scripts/eval_extraction.py --gateway rule_based
