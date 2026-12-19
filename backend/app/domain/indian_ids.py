@@ -134,3 +134,36 @@ def validate_bank_account_number(
             },
         )
     return normalized
+
+
+_GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_GSTIN_BASE = 36
+
+
+def gstin_check_char(first_fourteen: str) -> str:
+    """Return the check character for the first 14 GSTIN characters (base-36 Luhn)."""
+    if len(first_fourteen) != 14 or any(c not in _GSTIN_ALPHABET for c in first_fourteen):
+        raise ValidationError(
+            "Invalid GSTIN prefix",
+            details={
+                "field": "gstin",
+                "reason": "invalid_prefix",
+                "length": len(first_fourteen),
+            },
+        )
+    total = 0
+    for index, char in enumerate(first_fourteen):
+        product = _GSTIN_ALPHABET.index(char) * (2 if index % 2 else 1)
+        total += product // _GSTIN_BASE + product % _GSTIN_BASE
+    return _GSTIN_ALPHABET[(_GSTIN_BASE - total % _GSTIN_BASE) % _GSTIN_BASE]
+
+
+def validate_gstin(raw: str) -> str:
+    """Validate GSTIN structure and check character; return the normalized value."""
+    normalized = validate_gstin_structure(raw)
+    if gstin_check_char(normalized[:14]) != normalized[14]:
+        raise ValidationError(
+            "Invalid GSTIN check character",
+            details={"field": "gstin", "reason": "bad_checksum", "length": 15},
+        )
+    return normalized

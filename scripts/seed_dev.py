@@ -1,4 +1,4 @@
-"""Create or refresh a local development org, user and document permissions. Dev only.
+"""Create or refresh a local development org, user, vendor and permissions. Dev only.
 
 Run with `make seed`. Needs the superuser DATABASE_URL (proofrail_app cannot insert
 organizations) and refuses to run against anything but localhost.
@@ -23,8 +23,10 @@ USER_ROLE = "clerk"
 PERMISSIONS = {
     "document.upload": "Upload documents",
     "document.read": "Read documents and their processing status",
+    "invoice.read": "Read invoices and their extraction evidence",
 }
 GRANT_TO_ROLES = ("clerk", "org_admin")
+DEV_VENDOR = ("DEV-ACME", "Acme Traders Pvt Ltd", "27AAPFU0939F1ZV", "27")
 
 
 async def main() -> None:
@@ -46,6 +48,7 @@ async def main() -> None:
                 org = Organization(name="Dev Org", slug=ORG_SLUG)
                 session.add(org)
                 await session.flush()
+            org.settings = {**org.settings, "state_code": "27"}
 
             for key, description in PERMISSIONS.items():
                 await session.execute(
@@ -63,6 +66,15 @@ async def main() -> None:
                         ),
                         {"r": role, "p": key},
                     )
+
+            code, legal_name, gstin, state_code = DEV_VENDOR
+            await session.execute(
+                text(
+                    "INSERT INTO public.vendors (org_id, code, legal_name, gstin, state_code, status) "
+                    "VALUES (:o, :c, :n, :g, :s, 'active') ON CONFLICT (org_id, code) DO NOTHING"
+                ),
+                {"o": org.id, "c": code, "n": legal_name, "g": gstin, "s": state_code},
+            )
 
             user = (
                 await session.execute(
@@ -95,8 +107,9 @@ async def main() -> None:
     finally:
         await engine.dispose()
 
-    print(f"dev org slug : {ORG_SLUG}")
+    print(f"dev org slug : {ORG_SLUG} (state code 27)")
     print(f"dev user     : {EMAIL} (role {USER_ROLE})")
+    print(f"dev vendor   : {DEV_VENDOR[1]} (GSTIN {DEV_VENDOR[2]})")
     if generated is not None:
         print(f"generated password (shown once): {generated}")
     elif supplied:

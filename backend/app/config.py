@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     ai_real_calls_enabled: bool = False
     ai_monthly_budget_micro_usd: int = 5_000_000
     ai_extraction_max_output_tokens: int = 4096
+    ai_gateway: Literal["rule_based", "gemini"] = "rule_based"
+    ai_extraction_model_id: str = "rule-based-b1"
+    # UNVERIFIED prices: left at zero until verified from the provider (M3-F)
+    ai_input_micro_usd_per_mtok: int = 0
+    ai_output_micro_usd_per_mtok: int = 0
+    payee_hmac_key: SecretStr = SecretStr("dev-only-hmac-key-change-me")
 
 
 @lru_cache(maxsize=1)

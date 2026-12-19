@@ -113,3 +113,17 @@ Debt: (a) the API and worker share the proofrail_app role, so API code could cal
 8. Verified 2026-12-16: curl upload returned 202, the Docker worker processed 2 pages with 6 words each, an identical re-upload returned 200; a SIGKILLed worker mid-ingest left the job running until the lease expired and a new worker finished it as attempt 2 (spec M2 acceptance).
 
 Debt: (a) bodies without Content-Length are not limited by the app (the reverse proxy must enforce a limit), and FastAPI parses the multipart body before authentication; (b) no sandbox network isolation; (c) no words on rotated pages; (d) finished jobs, stale rate_limits rows and orphan blobs are never purged or swept; (e) S3 integration tests do not run in CI and real-commit tests leave rows in the dev database; (f) the dev bucket is created by a script, not by compose; (g) SeaweedFS -s3.iam=false is still UNVERIFIED; (h) the API and worker share the proofrail_app role.
+
+
+## D-012 - M3: extraction and validation (2026-12-19)
+
+1. The model only transcribes: every value is the text as printed or null; deterministic code parses amounts, dates and rates. Each value is anchored to page word boxes (anchored, ambiguous or unanchored); unanchored critical fields force review. Document text only goes in the user message.
+2. Validation (pure): GSTIN structure and base-36 check character (27AAPFU0939F1ZV verified), IFSC, account format, dates, line arithmetic (1 paisa), totals (Rs 1), tax structure (CGST+SGST intra-state, IGST inter-state), currency. Tolerances are UNVERIFIED business assumptions; GST slab membership is NOT checked; the GST state-code set is still UNVERIFIED.
+3. Risk tiers (decided without the spec card): BLOCK for duplicate, invalid bank details or inactive vendor; REVIEW for any other issue, unanchored critical field or ambiguous identifier anchor; AUTO otherwise (AUTO is not permission to pay).
+4. Persistence: append-only extraction_runs with a redacted result (account number masked to last four), invoices with version 1 and lines. Missing amounts are stored as 0 (NOT NULL columns) and flagged by REVIEW. A failed extraction creates an invoice shell in EXTRACTION_REVIEW. Exact duplicates are stored with a '~DUP~' marker so the unique index holds. Invoice status is set directly until the M6 workflow engine.
+5. Payee account number stored only as HMAC-SHA256 (dev default key), never logged.
+6. Model calls are gated by a monthly per-tenant budget (USD 5 default) from the extraction_runs ledger; real calls off by default; concurrent calls may overshoot slightly. Model prices UNVERIFIED, default zero.
+7. The rule-based gateway is the offline B1 baseline; the Gemini gateway, vision extraction and evaluation fixtures are M3-F.
+8. Three-way matching rules (pure) exist but are not wired into the pipeline yet.
+
+Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded to paise on storage; (c) unparseable line numbers stored as 0; (d) per-tenant budget; (e) no extraction fixtures or evaluation yet.

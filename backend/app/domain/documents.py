@@ -214,6 +214,7 @@ def build_raw_key(template: str, org_id: UUID, sha256_hex: str) -> str:
 
 
 INGEST_JOB_KIND = "document.ingest"
+EXTRACT_JOB_KIND = "document.extract"
 UPLOAD_DOC_TYPES = frozenset({"invoice", "po", "grn", "policy_source", "other"})
 _KIND_BY_MIME: dict[str, DocumentKind] = {mime: kind for kind, mime in MIME_BY_KIND.items()}
 

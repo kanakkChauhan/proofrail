@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import Settings
 from app.db.audit import append_audit_event
 from app.db.repositories import documents as documents_repo
+from app.db.repositories import jobs as jobs_repo
 from app.db.session import set_tenant_context
-from app.domain.documents import build_page_key, kind_for_mime
+from app.domain.documents import EXTRACT_JOB_KIND, build_page_key, kind_for_mime
 from app.domain.errors import ValidationError
 from app.domain.jobs import PermanentJobError
 from app.sandbox.rasterise import RasterResult, SandboxError, limits_from_settings, rasterise
@@ -129,6 +130,17 @@ class DocumentIngestor:
             )
             version.page_count = len(pages)
             version.status = "processed"
+            document = await documents_repo.get_document(session, version.document_id)
+            if document is not None and document.doc_type == "invoice":
+                await jobs_repo.enqueue(
+                    session,
+                    org_id=job.org_id,
+                    kind=EXTRACT_JOB_KIND,
+                    payload={"version_id": str(version_id)},
+                    max_attempts=self._settings.job_max_attempts,
+                    dedupe_key=str(version_id),
+                    run_at=None,
+                )
             await append_audit_event(
                 session,
                 org_id=job.org_id,

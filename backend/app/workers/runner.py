@@ -7,9 +7,11 @@ import signal
 import socket
 from uuid import uuid4
 
+from app.ai.factory import build_gateway
 from app.config import get_settings
 from app.db.session import build_engine, build_session_factory
-from app.domain.documents import INGEST_JOB_KIND
+from app.domain.documents import EXTRACT_JOB_KIND, INGEST_JOB_KIND
+from app.services.extract import InvoiceExtractor
 from app.services.ingest import DocumentIngestor
 from app.services.jobs import JobRunner
 from app.storage.object_store import S3ObjectStore
@@ -22,9 +24,14 @@ def make_worker_id() -> str:
     return f"{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:6]}"
 
 
-def register_handlers(runner: JobRunner, ingestor: DocumentIngestor) -> None:
+def register_handlers(
+    runner: JobRunner,
+    ingestor: DocumentIngestor,
+    extractor: InvoiceExtractor,
+) -> None:
     """Register the job handlers this worker can process."""
     runner.register(INGEST_JOB_KIND, ingestor.handle)
+    runner.register(EXTRACT_JOB_KIND, extractor.handle)
 
 
 async def main() -> None:
@@ -34,7 +41,11 @@ async def main() -> None:
     factory = build_session_factory(engine)
     runner = JobRunner(factory, settings, make_worker_id())
     store = S3ObjectStore.from_settings(settings)
-    register_handlers(runner, DocumentIngestor(factory, settings, store))
+    register_handlers(
+        runner,
+        DocumentIngestor(factory, settings, store),
+        InvoiceExtractor(factory, settings, build_gateway(settings)),
+    )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
