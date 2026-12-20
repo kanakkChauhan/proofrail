@@ -38,7 +38,10 @@ from app.domain.parsing import fiscal_year_for, normalize_invoice_number
 from app.domain.risk import RiskAssessment, assess_risk
 from app.extraction.pipeline import ExtractionOutcome, extract_invoice
 from app.extraction.prompts import PROMPT_VERSION
+from app.extraction.vision import extract_invoice_vision
+from app.services import provenance as provenance_service
 from app.services.jobs import ClaimedJob
+from app.storage.object_store import ObjectNotFoundError, ObjectStore, S3ObjectStore
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +141,7 @@ class InvoiceExtractor:
         settings: Settings,
         gateway: ModelGateway,
         clock: Callable[[], datetime] | None = None,
+        store: ObjectStore | None = None,
     ) -> None:
         self._factory = session_factory
         self._settings = settings
@@ -148,24 +152,25 @@ class InvoiceExtractor:
             settings.ai_output_micro_usd_per_mtok,
         )
         self._hmac_key = settings.payee_hmac_key.get_secret_value().encode("utf-8")
+        # Page images are only read for scans, which only the real gateway can transcribe.
+        self._store: ObjectStore | None = store
+        if store is None and settings.ai_gateway != "rule_based":
+            self._store = S3ObjectStore.from_settings(settings)
 
     async def handle(self, job: ClaimedJob) -> None:
         """Process one document.extract job."""
         version_id = _version_id(job)
         loaded = await self._load(job, version_id)
         if loaded is None:
+            await self._record_provenance(job, version_id)
             return
         document_id, pages, buyer_state = loaded
         started = self._clock()
         outcome: ExtractionOutcome | None = None
         failure: str | None = None
         try:
-            outcome = await extract_invoice(
-                self._budgeted(job.org_id, started),
-                model_id=self._settings.ai_extraction_model_id,
-                price=self._price,
-                pages=pages,
-                max_output_tokens=self._settings.ai_extraction_max_output_tokens,
+            outcome = await self._extract(
+                job, version_id, pages, self._budgeted(job.org_id, started)
             )
         except GatewayError as exc:
             if exc.retryable and job.attempts < job.max_attempts:
@@ -179,6 +184,64 @@ class InvoiceExtractor:
             if failure == "bad_model_output" and job.attempts < job.max_attempts:
                 raise
         await self._persist(job, version_id, document_id, buyer_state, outcome, failure, started)
+        await self._record_provenance(job, version_id)
+
+    async def _extract(
+        self,
+        job: ClaimedJob,
+        version_id: UUID,
+        pages: list[PageWords],
+        gateway: ModelGateway,
+    ) -> ExtractionOutcome:
+        """Text-layer extraction; a scan falls back to vision when the gateway can do it."""
+        try:
+            return await extract_invoice(
+                gateway,
+                model_id=self._settings.ai_extraction_model_id,
+                price=self._price,
+                pages=pages,
+                max_output_tokens=self._settings.ai_extraction_max_output_tokens,
+            )
+        except ValidationError as exc:
+            if exc.details.get("reason") != "no_text_layer" or not self._vision_enabled():
+                raise
+        return await self._extract_vision(job.org_id, version_id, gateway)
+
+    def _vision_enabled(self) -> bool:
+        return self._store is not None and self._settings.ai_gateway != "rule_based"
+
+    async def _image_keys(self, org_id: UUID, version_id: UUID) -> list[str]:
+        async with self._factory() as session:
+            await set_tenant_context(session, org_id)
+            rows = await documents_repo.get_pages(session, version_id)
+            return [p.image_key for p in rows if p.image_key]
+
+    async def _extract_vision(
+        self, org_id: UUID, version_id: UUID, gateway: ModelGateway
+    ) -> ExtractionOutcome:
+        store = self._store
+        if store is None:
+            raise PermanentJobError("no object store for vision extraction")
+        images: list[tuple[str, bytes]] = []
+        for key in await self._image_keys(org_id, version_id):
+            try:
+                images.append(("image/png", await store.get(key)))
+            except ObjectNotFoundError:
+                raise PermanentJobError("page image missing") from None
+        return await extract_invoice_vision(
+            gateway,
+            model_id=self._settings.ai_extraction_model_id,
+            price=self._price,
+            images=images,
+            max_output_tokens=self._settings.ai_extraction_max_output_tokens,
+        )
+
+    async def _record_provenance(self, job: ClaimedJob, version_id: UUID) -> None:
+        """Idempotent second transaction: evidence and claims for the stored invoice."""
+        async with self._factory() as session:
+            await set_tenant_context(session, job.org_id)
+            await provenance_service.record_for_document_version(session, job.org_id, version_id)
+            await session.commit()
 
     def _budgeted(self, org_id: UUID, now: datetime) -> BudgetedGateway:
         since = datetime(now.year, now.month, 1, tzinfo=UTC)

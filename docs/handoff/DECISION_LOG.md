@@ -137,3 +137,12 @@ Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded t
 4. Model IDs seen in the docs on 2026-12-19: gemini-3.5-flash, gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.7-flash, gemini-3.8-flash. I could not map prices or free-tier availability to a specific model from the page text, so prices stay 0 and UNVERIFIED; the model ID is configuration (default gemini-3.5-flash in the CLI). UNVERIFIED against the live API: the responseJsonSchema field name.
 5. Vision extraction (pages with no text layer) transcribes images but every value is unanchored, so the risk rules force REVIEW. Wiring it into the document.extract job is pending.
 6. Evaluation: 11 hand-labelled synthetic fixtures, offline baseline report in docs/evaluation. Metrics: tier accuracy, fixture pass rate, header field accuracy, unanchored rate, cost.
+
+
+## D-014 - M4: evidence, claims, supersession (2026-12-20)
+
+1. evidence is append-only (RLS plus copied append-only triggers; the app role has no UPDATE or DELETE): one row per extracted value with page, box and anchor status. Unanchored values are stored without a location and marked so.
+2. claims reference their evidence (NOT NULL foreign key), so a claim without evidence cannot exist. They carry the invoice evidence_epoch they were written under.
+3. Supersession: invalidate_claims bumps invoices.evidence_epoch and invalidates claims from earlier epochs. Decisions built on claims (M6 onward) must check claim status.
+4. Vision extraction is wired into document.extract for scans, only with the real gateway and an object store; every vision value is unanchored so the invoice goes to REVIEW.
+5. Debt: provenance is written in a second idempotent transaction after the invoice is stored, not the same transaction (re-running the job repairs a failure). Audit events for provenance are not written yet. Evidence is read from extraction_runs.result["fields"].
