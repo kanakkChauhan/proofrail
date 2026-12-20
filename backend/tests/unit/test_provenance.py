@@ -45,5 +45,6 @@ def test_line_numbers_are_kept_for_line_fields() -> None:
 def test_junk_is_skipped_not_raised() -> None:
     junk = {"fields": [None, "x", {}, field(field=""), field(raw=""), field(raw=5), field()]}
     assert len(evidence_drafts(junk)) == 1
-    for result in (None, [], {"fields": "no"}, {"issues": []}):
+    cases: list[object] = [None, [], {"fields": "no"}, {"issues": []}]
+    for result in cases:
         assert evidence_drafts(result) == []
