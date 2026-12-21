@@ -60,13 +60,14 @@ def decide(
     elif risk_tier == "REVIEW":
         review.add("risk_review")
 
+    claims = list(claims)
     header = [c for c in claims if c.line_no is None]
     valid = [c for c in header if c.status == "valid"]
     valid_fields = {c.field for c in valid}
     stale_fields = {c.field for c in header if c.status != "valid"}
     for name in sorted(REQUIRED_FIELDS - valid_fields):
         review.add(f"stale_claim:{name}" if name in stale_fields else f"missing_claim:{name}")
-    for claim in valid:
+    for claim in (c for c in claims if c.status == "valid"):
         anchor = claim.anchor_status if claim.anchor_status in _KNOWN_ANCHORS else "unanchored"
         if anchor == "unanchored" or (claim.field in STRICT_FIELDS and anchor != "anchored"):
             review.add(f"unanchored:{claim.field}")
