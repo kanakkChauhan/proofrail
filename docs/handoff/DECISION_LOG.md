@@ -146,3 +146,5 @@ Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded t
 3. Supersession: invalidate_claims bumps invoices.evidence_epoch and invalidates claims from earlier epochs. Decisions built on claims (M6 onward) must check claim status.
 4. Vision extraction is wired into document.extract for scans, only with the real gateway and an object store; every vision value is unanchored so the invoice goes to REVIEW.
 5. Debt: provenance is written in a second idempotent transaction after the invoice is stored, not the same transaction (re-running the job repairs a failure). Audit events for provenance are not written yet. Evidence is read from extraction_runs.result["fields"].
+
+6. Gap vs spec: M4 was built from the schema and project rules; the fact_versions table and the two deferred foreign keys to it were not created. Reconcile before M10 (bank changes).
