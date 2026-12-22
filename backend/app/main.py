@@ -12,6 +12,7 @@ from app.api.middleware import MULTIPART_OVERHEAD_BYTES, ContentLengthLimitMiddl
 from app.api.v1.agent import router as agent_router
 from app.api.v1.approvals import router as approvals_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.bank_changes import router as bank_changes_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.invoices import router as invoices_router
 from app.api.v1.ops import router as ops_router
@@ -66,6 +67,7 @@ app.include_router(invoices_router, prefix="/api/v1")
 app.include_router(policies_router, prefix="/api/v1")
 app.include_router(agent_router, prefix="/api/v1")
 app.include_router(approvals_router, prefix="/api/v1")
+app.include_router(bank_changes_router, prefix="/api/v1")
 app.include_router(ops_router, prefix="/api/v1")
 
 
