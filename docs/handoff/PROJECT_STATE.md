@@ -1,6 +1,6 @@
 PROJECT_STATE (update at every checkpoint)
 Date/time of last update: 2026-12-20
-Current milestone: M7 - Agent (read/propose only)   Status: M5 done (82149ea); M7 built locally (D-019)
+Current milestone: M8 - Frontend Review UI & Observability   Status: M7 done (ce90e76); M8 built locally (D-020)
 Checkpoint reached (C1-C5): none (C1 not yet reached)
 COMPLETED WORK
 - M0: Repository skeleton (§23.2, 52 empty dirs with .gitkeep), Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), `deploy/Dockerfile.api` and `deploy/Dockerfile.web`, GNU Make 3.81 `Makefile` (created via `printf '%b'`), minimal FastAPI `GET /healthz` + `pytest`, minimal Vite/React 18/strict TS frontend + `vitest`, `.pre-commit-config.yaml`, GitHub Actions CI (`ci.yml`), `README.md`, `ADR-0001`, `ADR-0002`, `DECISION_LOG.md` (`D-001`, `D-002`). Committed and pushed to `main`; CI green.
@@ -67,7 +67,7 @@ OPEN QUESTIONS / ITEMS TO VERIFY
 COSTS SO FAR
 - API spend this month: $0.00   Budget caps set: no (no paid APIs in M0–M1)
 NEXT EXACT TASK
-- Verify M7 locally (lint, migrate downgrade/upgrade, unit+DB tests, pre-commit), commit/push M7, then start M8 frontend review UI & live observability.
+- Verify M8 locally (lint, frontend build, unit+Vitest+DB tests, pre-commit), commit/push M8, then finalize dev seed + end-to-end smoke check.
 RISKS TO WATCH
 - 8 GB RAM on Apple M2: keep local Docker stack lean (especially when adding object storage in M2)
 - Never run `pre-commit autoupdate` blindly (can downgrade Gitleaks `v8.30.1`)

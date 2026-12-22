@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from sqlalchemy import text
 
 from app.api.deps import DbSession, RequestId, require_csrf, require_permission
 from app.db.repositories import invoices as invoices_repo
@@ -302,3 +303,86 @@ async def run_invoice_policy_check(
         claim_ids=list(outcome.claim_ids),
         audited=outcome.audited,
     )
+
+
+class ClaimOut(BaseModel):
+    """One claim row joined with its backing evidence anchor."""
+
+    claim_id: UUID
+    evidence_id: UUID
+    field: str
+    line_no: int | None
+    value_raw: str
+    anchor_status: str
+    status: str
+    evidence_epoch: int
+    page_no: int | None
+    box: list[float] | None
+    policy_chunk_id: UUID | None
+    raw_text: str
+
+
+class InvoiceClaimsOut(BaseModel):
+    """Claims and evidence anchors for one invoice."""
+
+    invoice_id: UUID
+    evidence_epoch: int
+    claims: list[ClaimOut]
+
+
+_LIST_CLAIMS_SQL = text(
+    """
+    SELECT c.id AS claim_id,
+           c.evidence_id,
+           c.field,
+           c.line_no,
+           c.value_raw,
+           c.anchor_status,
+           c.status,
+           c.evidence_epoch,
+           e.page_no,
+           e.box,
+           e.policy_chunk_id,
+           e.raw_text
+    FROM public.claims AS c
+    JOIN public.evidence AS e ON e.id = c.evidence_id
+    WHERE c.invoice_id = :invoice_id
+    ORDER BY c.evidence_epoch DESC, c.created_at DESC, c.field ASC
+    """
+)
+
+
+@router.get("/{invoice_id}/claims", response_model=InvoiceClaimsOut)
+async def list_invoice_claims(
+    invoice_id: UUID,
+    _principal: ReadPrincipal,
+    session: DbSession,
+) -> InvoiceClaimsOut:
+    """Return claims and evidence anchors for an invoice under tenant RLS."""
+    invoice = await invoices_repo.get_invoice(session, invoice_id)
+    if invoice is None:
+        raise NotFoundError("Invoice not found.")
+    rows = (await session.execute(_LIST_CLAIMS_SQL, {"invoice_id": invoice_id})).all()
+    out = InvoiceClaimsOut(
+        invoice_id=invoice.id,
+        evidence_epoch=int(invoice.evidence_epoch),
+        claims=[
+            ClaimOut(
+                claim_id=r.claim_id,
+                evidence_id=r.evidence_id,
+                field=str(r.field),
+                line_no=r.line_no,
+                value_raw=str(r.value_raw),
+                anchor_status=str(r.anchor_status),
+                status=str(r.status),
+                evidence_epoch=int(r.evidence_epoch),
+                page_no=r.page_no,
+                box=[float(v) for v in r.box] if isinstance(r.box, list) else None,
+                policy_chunk_id=r.policy_chunk_id,
+                raw_text=str(r.raw_text),
+            )
+            for r in rows
+        ],
+    )
+    await session.commit()
+    return out

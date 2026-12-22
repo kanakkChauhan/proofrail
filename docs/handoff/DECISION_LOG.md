@@ -187,3 +187,10 @@ Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded t
 3. `app/agent/loop.py` holds zero DB session references; `app/services/agent_run.py` commits/closes every DB phase before awaiting `ModelGateway.generate_structured(...)` (honoring `app/ai/gateway.py`) and re-applies `set_tenant_context` on every phase.
 4. `app/agent/fake_gateway.py` supplies a zero-spend offline `ModelGateway` conforming to `app/ai/gateway.py`. Human review (`POST /api/v1/agent/proposals/{id}/review`) fails closed on stale `evidence_epoch` and never bypasses `/guard` or `/match`.
 5. Rejected alternative: giving the agent write tools (`approve_invoice`, bank update) or trusting LLM prose citations directly, which would bypass deterministic guard invariants.
+
+## D-020 - M8: Frontend AP review workbench and live observability (2026-12-22)
+
+1. Added in-process `RequestMetrics` + pure ASGI `RequestObservabilityMiddleware` (`backend/app/observability.py`) propagating `X-Request-Id`, normalizing UUID route segments, recording status/latency percentiles, and emitting structured JSON logs without ever logging request/response bodies or credentials.
+2. Added `GET /readyz` (PostgreSQL `SELECT 1` readiness probe), `GET /api/v1/ops/summary` (tenant-scoped invoice/agent/proposal counts, active policy count, total AI micro-USD spend, live `verify_audit_chain` check, HTTP telemetry), `GET /api/v1/ops/audit` (append-only audit timeline), and `GET /api/v1/invoices/{id}/claims` (claims + evidence anchors + `evidence_epoch`).
+3. Built the React 18 + TypeScript AP Review Workbench (`frontend/src/`) with zero new npm dependencies: Vite dev proxy via `loadEnv`, integer-paise INR formatting without float drift, CSRF-protected API client (`credentials: "include"`, in-memory `X-CSRF-Token`), live observability strip, filterable invoice queue, anchored claims viewer, policy search, audit timeline, and human proposal review controls.
+4. Rejected alternative: adding heavy SPA routers/state libraries or external paid APM/telemetry SDKs (violates zero-spend and minimal-surface principles).
