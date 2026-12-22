@@ -10,6 +10,7 @@ from app.api.middleware import MULTIPART_OVERHEAD_BYTES, ContentLengthLimitMiddl
 from app.api.v1.auth import router as auth_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.invoices import router as invoices_router
+from app.api.v1.policies import router as policies_router
 from app.config import get_settings
 from app.db.session import build_engine, build_session_factory
 from app.domain.errors import DomainError
@@ -54,6 +55,7 @@ app.add_exception_handler(DomainError, domain_error_handler)
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(documents_router, prefix="/api/v1")
 app.include_router(invoices_router, prefix="/api/v1")
+app.include_router(policies_router, prefix="/api/v1")
 
 
 @app.get("/healthz")

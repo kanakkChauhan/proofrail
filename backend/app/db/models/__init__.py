@@ -21,6 +21,7 @@ from app.db.models.identity import (
     UserRole,
 )
 from app.db.models.jobs import Job
+from app.db.models.policies import PolicyChunk, PolicyDocument
 from app.db.models.rate_limits import RateLimit
 from app.db.models.transactions import (
     GoodsReceipt,
@@ -58,6 +59,8 @@ __all__ = [
     "Organization",
     "POLine",
     "Permission",
+    "PolicyChunk",
+    "PolicyDocument",
     "PurchaseOrder",
     "RateLimit",
     "Role",

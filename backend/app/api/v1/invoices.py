@@ -12,12 +12,14 @@ from app.db.repositories import invoices as invoices_repo
 from app.domain.auth import Principal
 from app.domain.errors import NotFoundError, VersionConflictError
 from app.services import guard_run, match_run
+from app.services import policies as policies_svc
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 ReadPrincipal = Annotated[Principal, Depends(require_permission("invoice.read"))]
 GuardPrincipal = Annotated[Principal, Depends(require_permission("invoice.guard"))]
 MatchPrincipal = Annotated[Principal, Depends(require_permission("invoice.match"))]
+PolicyEvalPrincipal = Annotated[Principal, Depends(require_permission("policy.evaluate"))]
 
 
 class InvoiceSummary(BaseModel):
@@ -247,5 +249,56 @@ async def run_invoice_match(
         to_status=outcome.to_status,
         issue_codes=list(outcome.decision.issue_codes),
         mapped_lines={str(k): v for k, v in outcome.mapped_lines.items()},
+        audited=outcome.audited,
+    )
+
+
+class PolicyCheckOut(BaseModel):
+    """Result of evaluating active approval policies for an invoice."""
+
+    invoice_id: UUID
+    evidence_epoch: int
+    grand_total_paise: int
+    required_role: str
+    min_approvals: int
+    citation_ref: str | None
+    citations: list[str]
+    claim_ids: list[UUID]
+    audited: bool
+
+
+@router.post(
+    "/{invoice_id}/policy-check",
+    response_model=PolicyCheckOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def run_invoice_policy_check(
+    invoice_id: UUID,
+    principal: PolicyEvalPrincipal,
+    session: DbSession,
+    request_id: RequestId,
+    q: str | None = None,
+) -> PolicyCheckOut:
+    """Retrieve active policies, resolve limits, and store policy citations as claims."""
+    outcome = await policies_svc.evaluate_invoice_policy(
+        session,
+        principal.org_id,
+        invoice_id,
+        query=q,
+        actor_ref=f"user:{principal.user_id}",
+        request_id=request_id,
+    )
+    if outcome is None:
+        raise NotFoundError("Invoice not found.")
+    await session.commit()
+    return PolicyCheckOut(
+        invoice_id=outcome.invoice_id,
+        evidence_epoch=outcome.evidence_epoch,
+        grand_total_paise=outcome.grand_total_paise,
+        required_role=outcome.requirement.required_role,
+        min_approvals=outcome.requirement.min_approvals,
+        citation_ref=outcome.requirement.citation_ref,
+        citations=[c.citation_ref for c in outcome.citations],
+        claim_ids=list(outcome.claim_ids),
         audited=outcome.audited,
     )

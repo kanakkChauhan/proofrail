@@ -1,6 +1,6 @@
 PROJECT_STATE (update at every checkpoint)
 Date/time of last update: 2026-12-20
-Current milestone: M6 - Workflow & Guard   Status: done (verify CI); next M5 policy retrieval
+Current milestone: M5 - Policy Retrieval   Status: built locally (D-018); verify tests before commit
 Checkpoint reached (C1-C5): none (C1 not yet reached)
 COMPLETED WORK
 - M0: Repository skeleton (§23.2, 52 empty dirs with .gitkeep), Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), `deploy/Dockerfile.api` and `deploy/Dockerfile.web`, GNU Make 3.81 `Makefile` (created via `printf '%b'`), minimal FastAPI `GET /healthz` + `pytest`, minimal Vite/React 18/strict TS frontend + `vitest`, `.pre-commit-config.yaml`, GitHub Actions CI (`ci.yml`), `README.md`, `ADR-0001`, `ADR-0002`, `DECISION_LOG.md` (`D-001`, `D-002`). Committed and pushed to `main`; CI green.
@@ -67,7 +67,7 @@ OPEN QUESTIONS / ITEMS TO VERIFY
 COSTS SO FAR
 - API spend this month: $0.00   Budget caps set: no (no paid APIs in M0–M1)
 NEXT EXACT TASK
-- M5 policy retrieval: approval policy documents & limits, Postgres FTS + pg_trgm retrieval with citations, policy evidence stored as claims.
+- Verify M5 locally (lint, migrate downgrade/upgrade, unit+DB tests, pre-commit), commit/push M5, then start M7 agent (read/propose only, offline fake model).
 RISKS TO WATCH
 - 8 GB RAM on Apple M2: keep local Docker stack lean (especially when adding object storage in M2)
 - Never run `pre-commit autoupdate` blindly (can downgrade Gitleaks `v8.30.1`)
