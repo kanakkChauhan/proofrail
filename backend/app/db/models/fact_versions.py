@@ -60,9 +60,9 @@ class FactVersion(Base):
     version_no: Mapped[int] = mapped_column(Integer, nullable=False)
     value_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
+    # DB-level FK -> evidence(id) enforced by migration 0006 (evidence has no ORM model).
     evidence_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("evidence.id"),
         nullable=True,
     )
     supersedes_id: Mapped[UUID | None] = mapped_column(

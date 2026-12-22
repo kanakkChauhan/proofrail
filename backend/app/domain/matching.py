@@ -91,3 +91,38 @@ def three_way_issues(
             if line.qty > received.get(po.line_no, Decimal(0)):
                 issues.append(Issue("qty_exceeds_received", "error", "lines", details))
     return issues
+
+
+@dataclass(frozen=True)
+class MatchDecision:
+    """Deterministic workflow decision after three-way matching."""
+
+    status: str
+    issue_codes: tuple[str, ...]
+
+
+def decide_match_status(
+    issues: Sequence[Issue],
+    *,
+    has_po: bool,
+    has_lines: bool,
+    risk_tier: str,
+) -> MatchDecision:
+    """Choose the next invoice status after gated three-way matching.
+
+    Fail-closed:
+    - Missing PO, empty invoice lines, or any matching issue -> EXCEPTION
+    - Zero issues and risk_tier == 'AUTO' -> READY_FOR_PAYMENT
+    - Zero issues and any non-AUTO risk tier -> EXTRACTION_REVIEW
+    """
+    codes: list[str] = []
+    if not has_po:
+        codes.append("po_missing")
+    if not has_lines:
+        codes.append("no_invoice_lines")
+    codes.extend(issue.code for issue in issues)
+    if codes:
+        return MatchDecision("EXCEPTION", tuple(codes))
+    if risk_tier == "AUTO":
+        return MatchDecision("READY_FOR_PAYMENT", ())
+    return MatchDecision("EXTRACTION_REVIEW", ("risk_not_auto",))

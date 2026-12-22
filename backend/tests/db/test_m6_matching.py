@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -103,6 +103,8 @@ async def _seed_match_scenario(
         vendor_id=vendor.id,
         po_number=f"PO-{uuid4().hex[:6]}",
         currency="INR",
+        total_paise=1_000_000,
+        ordered_on=date(2026, 12, 1),
         status="open",
     )
     db.add(po)
@@ -126,7 +128,7 @@ async def _seed_match_scenario(
             org_id=org.id,
             po_id=po.id,
             grn_number=f"GRN-{uuid4().hex[:6]}",
-            received_at=datetime(2026, 12, 20, tzinfo=UTC),
+            received_on=date(2026, 12, 20),
         )
         db.add(grn)
         await db.flush()

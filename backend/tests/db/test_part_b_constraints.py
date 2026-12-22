@@ -15,6 +15,7 @@ from app.db.models import (
     DocumentVersion,
     Email,
     ExtractionRun,
+    FactVersion,
     Invoice,
     InvoiceLine,
     InvoiceVersion,
@@ -113,6 +114,17 @@ async def test_bank_change_request_source_email_fk_rejects_unknown_email(
 ) -> None:
     """bank_change_requests.source_email_id enforces FK to emails(id)."""
     org, user, vendor = await _setup_org_user_vendor(db_session, "bcr-email")
+    fv = FactVersion(
+        org_id=org.id,
+        entity_type="vendor_bank_account",
+        entity_id=vendor.id,
+        fact_key="bank_change_claim",
+        version_no=1,
+        value_json={"source": "test"},
+        status="proposed",
+    )
+    db_session.add(fv)
+    await db_session.flush()
 
     # Unknown email id must be rejected
     with pytest.raises(IntegrityError):
@@ -126,7 +138,7 @@ async def test_bank_change_request_source_email_fk_rejects_unknown_email(
                     requested_last4="1234",
                     requested_ifsc="TEST0000001",
                     source_email_id=uuid4(),
-                    claim_fact_version_id=uuid4(),
+                    claim_fact_version_id=fv.id,
                     state="SUBMITTED",
                 )
             )
@@ -175,7 +187,7 @@ async def test_bank_change_request_source_email_fk_rejects_unknown_email(
             requested_last4="1234",
             requested_ifsc="TEST0000001",
             source_email_id=email.id,
-            claim_fact_version_id=uuid4(),
+            claim_fact_version_id=fv.id,
             state="SUBMITTED",
         )
     )

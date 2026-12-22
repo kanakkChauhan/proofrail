@@ -260,6 +260,7 @@ async def test_vendor_bank_accounts_exclude_overlapping_primary(db_session: Asyn
     """vendor_bank_accounts blocks overlapping primary windows but allows secondary ones."""
     org = await _create_org(db_session, "bankacct")
     vendor = await _create_vendor(db_session, org, "VB01")
+    fv = await _create_fact_version(db_session, org, vendor.id)
 
     t1 = datetime(2026, 1, 1, tzinfo=UTC)
     t2 = datetime(2026, 12, 31, tzinfo=UTC)
@@ -275,7 +276,7 @@ async def test_vendor_bank_accounts_exclude_overlapping_primary(db_session: Asyn
             ifsc="TEST0000001",
             valid_during=Range(t1, t2, bounds="[)"),
             is_primary=True,
-            fact_version_id=uuid4(),
+            fact_version_id=fv.id,
             status="active",
         )
     )
@@ -292,7 +293,7 @@ async def test_vendor_bank_accounts_exclude_overlapping_primary(db_session: Asyn
             ifsc="TEST0000001",
             valid_during=Range(t3, t2, bounds="[)"),
             is_primary=False,
-            fact_version_id=uuid4(),
+            fact_version_id=fv.id,
             status="active",
         )
     )
@@ -311,7 +312,7 @@ async def test_vendor_bank_accounts_exclude_overlapping_primary(db_session: Asyn
                     ifsc="TEST0000001",
                     valid_during=Range(t3, t2, bounds="[)"),
                     is_primary=True,
-                    fact_version_id=uuid4(),
+                    fact_version_id=fv.id,
                     status="active",
                 )
             )
@@ -330,7 +331,7 @@ async def test_vendor_bank_accounts_exclude_overlapping_primary(db_session: Asyn
                     ifsc="TEST0000001",
                     valid_during=Range(t3, t2, bounds="[)"),
                     is_primary=False,
-                    fact_version_id=uuid4(),
+                    fact_version_id=fv.id,
                     status="inactive",
                 )
             )
@@ -386,6 +387,7 @@ async def test_bank_change_requests_partial_unique_open_and_state_check(
     """bank_change_requests allows only one open request per vendor and checks state."""
     org = await _create_org(db_session, "bcr")
     vendor = await _create_vendor(db_session, org, "BCR01")
+    fv = await _create_fact_version(db_session, org, vendor.id)
 
     # Closed (terminal) request does not block a new open request
     db_session.add(
@@ -396,7 +398,7 @@ async def test_bank_change_requests_partial_unique_open_and_state_check(
             requested_account_hmac=b"fake_hmac_old",
             requested_last4="0010",
             requested_ifsc="TEST0000002",
-            claim_fact_version_id=uuid4(),
+            claim_fact_version_id=fv.id,
             state="REJECTED",
         )
     )
@@ -408,7 +410,7 @@ async def test_bank_change_requests_partial_unique_open_and_state_check(
             requested_account_hmac=b"fake_hmac_open",
             requested_last4="0011",
             requested_ifsc="TEST0000002",
-            claim_fact_version_id=uuid4(),
+            claim_fact_version_id=fv.id,
             state="SUBMITTED",
         )
     )
@@ -425,7 +427,7 @@ async def test_bank_change_requests_partial_unique_open_and_state_check(
                     requested_account_hmac=b"fake_hmac_dup",
                     requested_last4="0012",
                     requested_ifsc="TEST0000002",
-                    claim_fact_version_id=uuid4(),
+                    claim_fact_version_id=fv.id,
                     state="VERIFYING",
                 )
             )
@@ -442,7 +444,7 @@ async def test_bank_change_requests_partial_unique_open_and_state_check(
                     requested_account_hmac=b"fake_hmac_bad",
                     requested_last4="0013",
                     requested_ifsc="TEST0000002",
-                    claim_fact_version_id=uuid4(),
+                    claim_fact_version_id=fv.id,
                     state="APPROVED",
                 )
             )
