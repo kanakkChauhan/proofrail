@@ -15,6 +15,7 @@ from sqlalchemy import select, text
 from app.config import get_settings
 from app.db.models.identity import Organization, User
 from app.db.session import build_engine, build_session_factory
+from app.db.session import set_tenant_context
 from app.security.passwords import PasswordService
 
 ORG_SLUG = "dev-org"
@@ -24,6 +25,14 @@ PERMISSIONS = {
     "document.upload": "Upload documents",
     "document.read": "Read documents and their processing status",
     "invoice.read": "Read invoices and their extraction evidence",
+    "invoice.guard": "Run deterministic guard on invoices",
+    "invoice.match": "Run gated three-way matching on invoices",
+    "policy.read": "Read policy documents and citations",
+    "policy.write": "Publish policy documents",
+    "policy.evaluate": "Evaluate approval policies for invoices",
+    "agent.read": "Read agent runs and proposals",
+    "agent.run": "Run read/propose-only invoice investigations",
+    "agent.review": "Approve or reject agent proposals",
 }
 GRANT_TO_ROLES = ("clerk", "org_admin")
 DEV_VENDOR = ("DEV-ACME", "Acme Traders Pvt Ltd", "27AAPFU0939F1ZV", "27")
@@ -103,6 +112,43 @@ async def main() -> None:
                 ),
                 {"o": org.id, "u": user.id, "r": USER_ROLE},
             )
+            await set_tenant_context(session, org.id)
+            has_policy = (
+                await session.execute(
+                    text(
+                        "SELECT 1 FROM public.policy_documents "
+                        "WHERE org_id = :o AND code = 'AP-LIMITS' AND status = 'active' LIMIT 1"
+                    ),
+                    {"o": org.id},
+                )
+            ).first()
+            if has_policy is None:
+                doc_id = (
+                    await session.execute(
+                        text(
+                            "INSERT INTO public.policy_documents "
+                            "(org_id, code, title, version_no, status, rules_json) "
+                            "VALUES (:o, 'AP-LIMITS', 'Default Approval Limits', 1, 'active', "
+                            "CAST(:rules AS jsonb)) RETURNING id"
+                        ),
+                        {
+                            "o": org.id,
+                            "rules": (
+                                '{"approval_tiers":[{"min_paise":0,"max_paise":5000000,'
+                                '"required_role":"approver","min_approvals":1}]}'
+                            ),
+                        },
+                    )
+                ).scalar_one()
+                await session.execute(
+                    text(
+                        "INSERT INTO public.policy_chunks "
+                        "(org_id, policy_document_id, chunk_no, section_heading, body_text) "
+                        "VALUES (:o, :doc_id, 0, 'Approval Limits', "
+                        "'Invoices up to INR 50,000 require one approver approval threshold.')"
+                    ),
+                    {"o": org.id, "doc_id": doc_id},
+                )
             await session.commit()
     finally:
         await engine.dispose()
