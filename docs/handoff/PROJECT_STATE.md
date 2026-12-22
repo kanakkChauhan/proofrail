@@ -1,6 +1,6 @@
 PROJECT_STATE (update at every checkpoint)
 Date/time of last update: 2026-12-20
-Current milestone: M8 - Frontend Review UI & Observability   Status: M7 done (ce90e76); M8 built locally (D-020)
+Current milestone: M8 - Approvals (D-021)   Status: M12-lite + M16-lite done (D-020); M8 approvals built locally
 Checkpoint reached (C1-C5): none (C1 not yet reached)
 COMPLETED WORK
 - M0: Repository skeleton (§23.2, 52 empty dirs with .gitkeep), Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), `deploy/Dockerfile.api` and `deploy/Dockerfile.web`, GNU Make 3.81 `Makefile` (created via `printf '%b'`), minimal FastAPI `GET /healthz` + `pytest`, minimal Vite/React 18/strict TS frontend + `vitest`, `.pre-commit-config.yaml`, GitHub Actions CI (`ci.yml`), `README.md`, `ADR-0001`, `ADR-0002`, `DECISION_LOG.md` (`D-001`, `D-002`). Committed and pushed to `main`; CI green.

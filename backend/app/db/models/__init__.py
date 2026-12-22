@@ -1,6 +1,7 @@
 """SQLAlchemy ORM models for Proofrail."""
 
 from app.db.models.agent import AgentProposal, AgentRun, AgentStep
+from app.db.models.approvals import Approval, ApprovalDecision
 from app.db.models.audit import AuditEvent
 from app.db.models.documents import (
     Document,
@@ -42,6 +43,8 @@ from app.db.models.vendors import (
 )
 
 __all__ = [
+    "Approval",
+    "ApprovalDecision",
     "ApprovalLimit",
     "AuditEvent",
     "FactVersion",

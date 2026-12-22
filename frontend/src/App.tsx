@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactElement } from "react";
 
+import { ApprovalsPanel, type ApprovalItemOut } from "./components/ApprovalsPanel";
 import { InvoiceQueue } from "./components/InvoiceQueue";
 import { InvoiceReviewPanel } from "./components/InvoiceReviewPanel";
 import { LoginPanel } from "./components/LoginPanel";
@@ -49,6 +50,7 @@ export function App(): ReactElement {
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [claims, setClaims] = useState<InvoiceClaimsResponse | null>(null);
   const [proposals, setProposals] = useState<AgentProposalOut[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalItemOut[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventOut[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -59,11 +61,13 @@ export function App(): ReactElement {
   const loadSelectedInvoice = useCallback(
     async (invoiceId: string, principal: MeResponse) => {
       try {
-        const [invDetail, invClaims, invAudit] = await Promise.all([
+        const [invDetail, invClaims, invAudit, invApprovals] = await Promise.all([
           api.getInvoice(invoiceId),
           api.getInvoiceClaims(invoiceId),
           api.listAuditEvents(invoiceId, 25),
+          api.listApprovals(invoiceId, 20),
         ]);
+        setApprovals(invApprovals);
         setDetail(invDetail);
         setClaims(invClaims);
         setAuditEvents(invAudit);
@@ -286,6 +290,24 @@ export function App(): ReactElement {
                 setPanelError(describeError(err));
               }
             })();
+          }}
+        />
+        <ApprovalsPanel
+          me={me}
+          approvals={approvals}
+          busy={busyAction !== null}
+          onRequestApproval={() => {
+            if (!selectedId) return;
+            void runAction("approval-req", async () => {
+              const r = await api.requestApproval(selectedId);
+              return `Approval ${r.id.slice(0, 8)} (${r.status}) at epoch ${r.evidence_epoch}.`;
+            });
+          }}
+          onDecide={(approvalId, decision, reason) => {
+            void runAction("approval-decide", async () => {
+              const r = await api.decideApproval(approvalId, decision, reason);
+              return `Approval ${r.id.slice(0, 8)} is now ${r.status}.`;
+            });
           }}
         />
       </main>

@@ -10,6 +10,7 @@ from sqlalchemy import text
 from app.api.errors import domain_error_handler
 from app.api.middleware import MULTIPART_OVERHEAD_BYTES, ContentLengthLimitMiddleware
 from app.api.v1.agent import router as agent_router
+from app.api.v1.approvals import router as approvals_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.invoices import router as invoices_router
@@ -64,6 +65,7 @@ app.include_router(documents_router, prefix="/api/v1")
 app.include_router(invoices_router, prefix="/api/v1")
 app.include_router(policies_router, prefix="/api/v1")
 app.include_router(agent_router, prefix="/api/v1")
+app.include_router(approvals_router, prefix="/api/v1")
 app.include_router(ops_router, prefix="/api/v1")
 
 

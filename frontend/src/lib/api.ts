@@ -1,3 +1,4 @@
+import type { ApprovalItemOut } from "../components/ApprovalsPanel";
 import type {
   AgentProposalOut,
   ApiErrorPayload,
@@ -183,6 +184,28 @@ export class ProofrailApiClient {
 
   async getOpsSummary(): Promise<OpsSummaryOut> {
     return this.request<OpsSummaryOut>("GET", "/api/v1/ops/summary");
+  }
+
+  async listApprovals(invoiceId?: string, limit = 50): Promise<ApprovalItemOut[]> {
+    const query = invoiceId
+      ? `?invoice_id=${encodeURIComponent(invoiceId)}&limit=${limit}`
+      : `?limit=${limit}`;
+    return this.request<ApprovalItemOut[]>("GET", `/api/v1/approvals${query}`);
+  }
+
+  async requestApproval(invoiceId: string): Promise<ApprovalItemOut> {
+    return this.request<ApprovalItemOut>("POST", `/api/v1/approvals/invoices/${invoiceId}/request`);
+  }
+
+  async decideApproval(
+    approvalId: string,
+    decision: "approve" | "reject",
+    reason?: string,
+  ): Promise<ApprovalItemOut> {
+    return this.request<ApprovalItemOut>("POST", `/api/v1/approvals/${approvalId}/decide`, {
+      decision,
+      reason: reason?.trim() ? reason.trim() : null,
+    });
   }
 
   async listAuditEvents(subjectId?: string, limit = 25): Promise<AuditEventOut[]> {
