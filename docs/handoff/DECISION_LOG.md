@@ -148,3 +148,12 @@ Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded t
 5. Debt: provenance is written in a second idempotent transaction after the invoice is stored, not the same transaction (re-running the job repairs a failure). Audit events for provenance are not written yet. Evidence is read from extraction_runs.result["fields"].
 
 6. Gap vs spec: M4 was built from the schema and project rules; the fact_versions table and the two deferred foreign keys to it were not created. Reconcile before M10 (bank changes).
+
+
+## D-015 - M6: guard wired into the worker (2026-12-21)
+
+1. After claims are written, the extract job runs guard_run.guard_document_version in the same transaction: decide from claims and risk, move status only as invoice_workflow.next_status allows, update with an optimistic row_version check, and write an invoice.guarded audit event.
+2. Idempotent: the same verdict, reasons, epoch and starting status are audited once, so job re-runs add nothing.
+3. No new grant: proofrail_app already has table-wide UPDATE on invoices from M1. DEBT: narrow it to status and row_version (and any other columns the app updates) with column grants.
+4. Tests assert no guard outcome reaches a payable status (matching is a later step).
+5. Debt: no HTTP route to re-run the guard yet; the audit adapter matches append_audit_event parameters by name; fact_versions still open (see D-014).

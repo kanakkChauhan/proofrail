@@ -39,6 +39,7 @@ from app.domain.risk import RiskAssessment, assess_risk
 from app.extraction.pipeline import ExtractionOutcome, extract_invoice
 from app.extraction.prompts import PROMPT_VERSION
 from app.extraction.vision import extract_invoice_vision
+from app.services import guard_run
 from app.services import provenance as provenance_service
 from app.services.jobs import ClaimedJob
 from app.storage.object_store import ObjectNotFoundError, ObjectStore, S3ObjectStore
@@ -241,6 +242,7 @@ class InvoiceExtractor:
         async with self._factory() as session:
             await set_tenant_context(session, job.org_id)
             await provenance_service.record_for_document_version(session, job.org_id, version_id)
+            await guard_run.guard_document_version(session, job.org_id, version_id)
             await session.commit()
 
     def _budgeted(self, org_id: UUID, now: datetime) -> BudgetedGateway:
