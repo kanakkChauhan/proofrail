@@ -133,12 +133,13 @@ async def main() -> None:
                     await session.execute(
                         text(
                             "INSERT INTO public.policy_documents "
-                            "(org_id, code, title, version_no, status, content_sha256, rules_json) "
-                            "VALUES (:o, 'AP-LIMITS', 'Default Approval Limits', 1, 'active', "
+                            "(org_id, code, title, version_no, status, body_text, content_sha256, rules_json) "
+                            "VALUES (:o, 'AP-LIMITS', 'Default Approval Limits', 1, 'active', ":body, 
                             ":sha, CAST(:rules AS jsonb)) RETURNING id"
                         ),
                         {
                             "o": org.id,
+                            "body": policy_body,
                             "sha": digest,
                             "rules": (
                                 '{"approval_tiers":[{"min_paise":0,"max_paise":5000000,'
