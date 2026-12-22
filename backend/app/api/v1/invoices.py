@@ -7,14 +7,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from app.api.deps import DbSession, require_permission
+from app.api.deps import DbSession, RequestId, require_csrf, require_permission
 from app.db.repositories import invoices as invoices_repo
 from app.domain.auth import Principal
-from app.domain.errors import NotFoundError
+from app.domain.errors import NotFoundError, VersionConflictError
+from app.services import guard_run, match_run
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 ReadPrincipal = Annotated[Principal, Depends(require_permission("invoice.read"))]
+GuardPrincipal = Annotated[Principal, Depends(require_permission("invoice.guard"))]
+MatchPrincipal = Annotated[Principal, Depends(require_permission("invoice.match"))]
 
 
 class InvoiceSummary(BaseModel):
@@ -157,3 +160,92 @@ async def read_invoice(
     )
     await session.commit()
     return out
+
+
+class GuardOut(BaseModel):
+    """Result of running the deterministic guard on an invoice."""
+
+    invoice_id: UUID
+    verdict: str
+    reasons: list[str]
+    from_status: str
+    to_status: str
+    audited: bool
+
+
+@router.post(
+    "/{invoice_id}/guard",
+    response_model=GuardOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def run_invoice_guard(
+    invoice_id: UUID,
+    principal: GuardPrincipal,
+    session: DbSession,
+    request_id: RequestId,
+) -> GuardOut:
+    """Re-run the deterministic guard on an invoice under tenant RLS."""
+    try:
+        outcome = await guard_run.guard_invoice(
+            session,
+            principal.org_id,
+            invoice_id,
+            actor_ref=f"user:{principal.user_id}",
+            request_id=request_id,
+        )
+    except guard_run.GuardConflictError as exc:
+        raise VersionConflictError("Invoice changed during guard evaluation.") from exc
+    if outcome is None:
+        raise NotFoundError("Invoice not found.")
+    await session.commit()
+    return GuardOut(
+        invoice_id=invoice_id,
+        verdict=outcome.decision.verdict.value,
+        reasons=list(outcome.decision.reasons),
+        from_status=outcome.from_status,
+        to_status=outcome.to_status or outcome.from_status,
+        audited=outcome.audited,
+    )
+
+
+class MatchOut(BaseModel):
+    """Result of running gated three-way matching on an invoice."""
+
+    invoice_id: UUID
+    from_status: str
+    to_status: str
+    issue_codes: list[str]
+    mapped_lines: dict[str, int]
+    audited: bool
+
+
+@router.post(
+    "/{invoice_id}/match",
+    response_model=MatchOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def run_invoice_match(
+    invoice_id: UUID,
+    principal: MatchPrincipal,
+    session: DbSession,
+    request_id: RequestId,
+) -> MatchOut:
+    """Run 3-way matching gated on an ADVANCE invoice.guarded event."""
+    outcome = await match_run.match_invoice(
+        session,
+        principal.org_id,
+        invoice_id,
+        actor_ref=f"user:{principal.user_id}",
+        request_id=request_id,
+    )
+    if outcome is None:
+        raise NotFoundError("Invoice not found.")
+    await session.commit()
+    return MatchOut(
+        invoice_id=invoice_id,
+        from_status=outcome.from_status,
+        to_status=outcome.to_status,
+        issue_codes=list(outcome.decision.issue_codes),
+        mapped_lines={str(k): v for k, v in outcome.mapped_lines.items()},
+        audited=outcome.audited,
+    )

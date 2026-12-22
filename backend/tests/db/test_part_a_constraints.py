@@ -1,7 +1,7 @@
 """PostgreSQL constraint tests for M1 Part A (identity and vendors)."""
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -13,6 +13,7 @@ from app.db.locks import lock_in_order
 from app.db.models import (
     ApprovalLimit,
     BankChangeRequest,
+    FactVersion,
     Organization,
     Role,
     User,
@@ -52,6 +53,23 @@ async def _create_user(session: AsyncSession, org: Organization, email: str) -> 
     session.add(user)
     await session.flush()
     return user
+
+
+async def _create_fact_version(
+    session: AsyncSession, org: Organization, entity_id: UUID, version_no: int = 1
+) -> FactVersion:
+    fv = FactVersion(
+        org_id=org.id,
+        entity_type="vendor_bank_account",
+        entity_id=entity_id,
+        fact_key="bank_account",
+        version_no=version_no,
+        value_json={"source": "test"},
+        status="verified",
+    )
+    session.add(fv)
+    await session.flush()
+    return fv
 
 
 async def _create_vendor(

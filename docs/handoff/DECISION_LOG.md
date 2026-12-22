@@ -157,3 +157,17 @@ Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded t
 3. No new grant: proofrail_app already has table-wide UPDATE on invoices from M1. DEBT: narrow it to status and row_version (and any other columns the app updates) with column grants.
 4. Tests assert no guard outcome reaches a payable status (matching is a later step).
 5. Debt: no HTTP route to re-run the guard yet; the audit adapter matches append_audit_event parameters by name; fact_versions still open (see D-014).
+
+## D-016 - M6 Batch 1: fact_versions, narrowed invoices grants, guard HTTP route (2026-12-22)
+
+1. Migration `0006_m6_fact_versions` (`down_revision = "a8bfd103ade2"`) creates the append-only `fact_versions` table (`ENABLE + FORCE RLS`, `tenant_isolation`, `proofrail_block_append_only_mutation()` triggers for `UPDATE`/`DELETE`/`TRUNCATE`, `SELECT`/`INSERT` grants to `proofrail_app`) and wires the two deferred FKs from D-003/D-014 (`vendor_bank_accounts.fact_version_id` and `bank_change_requests.claim_fact_version_id`).
+2. `proofrail_app` `UPDATE` on `public.invoices` is narrowed from table-wide to column-level (`vendor_id, po_id, status, current_version_id, row_version, evidence_epoch`) so immutable identity columns cannot be mutated by app code.
+3. Added `POST /api/v1/invoices/{invoice_id}/guard` requiring `invoice.guard` permission and `X-CSRF-Token`, passing `actor_ref="user:<id>"` and `X-Request-ID` into `guard_run.guard_invoice`.
+4. Rejected alternative: leaving `fact_versions` uncreated until M10 or keeping table-wide `UPDATE` on `invoices`. Reconciling both now closes the M1/M4 schema debt before matching and approvals.
+
+## D-017 - M6 Closure: gated 3-way matching service and HTTP route (2026-12-22)
+
+1. Extended `app/domain/matching.py` with `decide_match_status(issues, *, has_po, has_lines, risk_tier)`: returns `READY_FOR_PAYMENT` only when PO and lines exist, `three_way_issues` is empty, and `risk_tier == "AUTO"`; returns `EXTRACTION_REVIEW` for non-AUTO tiers (fail-closed) and `EXCEPTION` for any missing PO, empty lines, or line discrepancy.
+2. Added `app/services/match_run.py` (`match_invoice`): runs only when `invoices.status == 'VALIDATING'` and an `invoice.guarded` audit event with `verdict = 'ADVANCE'` exists for the invoice's **current** `evidence_epoch` (otherwise raises `IllegalTransitionError`, HTTP 409). Uses optimistic `row_version` CAS and writes an idempotent `invoice.matched` audit event in the same transaction.
+3. Added `POST /api/v1/invoices/{invoice_id}/match` requiring `invoice.match` permission and `X-CSRF-Token`.
+4. Rejected alternative: allowing matching without verifying the `invoice.guarded` audit event for the current `evidence_epoch`, which would let stale or unguarded invoices bypass the provenance guard.

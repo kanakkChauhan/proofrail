@@ -8,6 +8,7 @@ from app.db.models.documents import (
     Email,
     ExtractionRun,
 )
+from app.db.models.fact_versions import FactVersion
 from app.db.models.identity import (
     ApprovalLimit,
     Organization,
@@ -41,6 +42,7 @@ from app.db.models.vendors import (
 __all__ = [
     "ApprovalLimit",
     "AuditEvent",
+    "FactVersion",
     "BankChangeRequest",
     "Document",
     "DocumentPage",

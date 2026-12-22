@@ -4,7 +4,12 @@ from dataclasses import replace
 from decimal import Decimal
 
 from app.domain.invoice import LineData
-from app.domain.matching import PoLineRef, propose_mapping, three_way_issues
+from app.domain.matching import (
+    PoLineRef,
+    decide_match_status,
+    propose_mapping,
+    three_way_issues,
+)
 from app.domain.money import Money
 
 PO = (
@@ -49,3 +54,35 @@ def test_price_rate_and_quantity_mismatches() -> None:
     too_many = replace(WIDGET, qty=Decimal("11"))
     assert codes((too_many,), {1: Decimal("11")}) == {"qty_exceeds_po"}
     assert codes((WIDGET,), {}) == {"qty_exceeds_received"}
+
+
+def test_decide_match_status_gates_ready_for_payment_on_auto_and_zero_issues() -> None:
+    ok = decide_match_status([], has_po=True, has_lines=True, risk_tier="AUTO")
+    assert ok.status == "READY_FOR_PAYMENT"
+    assert ok.issue_codes == ()
+
+    review = decide_match_status([], has_po=True, has_lines=True, risk_tier="REVIEW")
+    assert review.status == "EXTRACTION_REVIEW"
+    assert review.issue_codes == ("risk_not_auto",)
+
+    unknown = decide_match_status([], has_po=True, has_lines=True, risk_tier="UNKNOWN")
+    assert unknown.status == "EXTRACTION_REVIEW"
+
+    no_po = decide_match_status([], has_po=False, has_lines=True, risk_tier="AUTO")
+    assert no_po.status == "EXCEPTION"
+    assert "po_missing" in no_po.issue_codes
+
+    no_lines = decide_match_status([], has_po=True, has_lines=False, risk_tier="AUTO")
+    assert no_lines.status == "EXCEPTION"
+    assert "no_invoice_lines" in no_lines.issue_codes
+
+    received = {1: Decimal("10")}
+    issues = three_way_issues(
+        (replace(WIDGET, unit_price=Decimal("1000.50")),),
+        PO,
+        received,
+        {1: 1},
+    )
+    mismatch = decide_match_status(issues, has_po=True, has_lines=True, risk_tier="AUTO")
+    assert mismatch.status == "EXCEPTION"
+    assert mismatch.issue_codes == ("price_mismatch",)

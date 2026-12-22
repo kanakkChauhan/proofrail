@@ -191,8 +191,9 @@ class VendorBankAccount(Base):
         nullable=False,
         server_default=text("false"),
     )
-    # DEFERRED FK (D-003): -> fact_versions(id), added in M4.
-    fact_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    fact_version_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("fact_versions.id"), nullable=False
+    )
     status: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -298,8 +299,9 @@ class BankChangeRequest(Base):
         ForeignKey("emails.id"),
         nullable=True,
     )
-    # DEFERRED FK (D-003): -> fact_versions(id), added in M4.
-    claim_fact_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    claim_fact_version_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("fact_versions.id"), nullable=False
+    )
     state: Mapped[str] = mapped_column(Text, nullable=False)
     # DEFERRED FK (D-003): -> verification_sessions(id), added in M10/M14.
     verification_session_id: Mapped[UUID | None] = mapped_column(

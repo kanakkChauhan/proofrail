@@ -92,7 +92,12 @@ _FIND = text(
 
 
 async def guard_invoice(
-    session: AsyncSession, org_id: UUID, invoice_id: UUID
+    session: AsyncSession,
+    org_id: UUID,
+    invoice_id: UUID,
+    *,
+    actor_ref: str = "system:guard",
+    request_id: str | None = None,
 ) -> GuardOutcome | None:
     """Evaluate, move and audit. The caller owns the transaction and sets tenant context."""
     row = (await session.execute(_LOAD, {"id": invoice_id})).first()
@@ -161,8 +166,8 @@ async def guard_invoice(
         "actor_type": "system",
         "actor_kind": "system",
         "actor": "system",
-        "actor_ref": "system:guard",
-        "request_id": f"guard:{invoice_id}",
+        "actor_ref": actor_ref,
+        "request_id": request_id if request_id is not None else f"guard:{invoice_id}",
         "actor_label": "system:guard",
         "actor_id": None,
         "user_id": None,
