@@ -1,4 +1,4 @@
-"""Create or refresh a local development org, user, vendor and permissions. Dev only.
+"""Create or refresh a local development org, user, vendor, permissions and policy. Dev only.
 
 Run with `make seed`. Needs the superuser DATABASE_URL (proofrail_app cannot insert
 organizations) and refuses to run against anything but localhost.
@@ -7,7 +7,6 @@ and printed once. Nothing secret is stored in this file.
 """
 
 import asyncio
-import hashlib
 import os
 import secrets
 
@@ -15,28 +14,53 @@ from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.db.models.identity import Organization, User
-from app.db.session import build_engine, build_session_factory
-from app.db.session import set_tenant_context
+from app.db.session import build_engine, build_session_factory, set_tenant_context
 from app.security.passwords import PasswordService
+from app.services import policies as policies_svc
 
 ORG_SLUG = "dev-org"
 EMAIL = "clerk@dev.proofrail.invalid"
-USER_ROLE = "clerk"
+# The dev user holds both roles so every workbench control can be tried locally.
+# Real tenants keep them apart: clerks never publish policies or review agent proposals.
+USER_ROLES = ("clerk", "org_admin")
 PERMISSIONS = {
     "document.upload": "Upload documents",
     "document.read": "Read documents and their processing status",
     "invoice.read": "Read invoices and their extraction evidence",
-    "invoice.guard": "Run deterministic guard on invoices",
+    "invoice.guard": "Run the deterministic guard on invoices",
     "invoice.match": "Run gated three-way matching on invoices",
     "policy.read": "Read policy documents and citations",
     "policy.write": "Publish policy documents",
     "policy.evaluate": "Evaluate approval policies for invoices",
     "agent.read": "Read agent runs and proposals",
-    "agent.run": "Run read/propose-only invoice investigations",
+    "agent.run": "Run read-and-propose-only invoice investigations",
     "agent.review": "Approve or reject agent proposals",
 }
-GRANT_TO_ROLES = ("clerk", "org_admin")
+CLERK_PERMISSIONS = (
+    "document.upload",
+    "document.read",
+    "invoice.read",
+    "invoice.guard",
+    "invoice.match",
+    "policy.read",
+    "policy.evaluate",
+    "agent.read",
+    "agent.run",
+)
+ROLE_GRANTS = {"clerk": CLERK_PERMISSIONS, "org_admin": tuple(PERMISSIONS)}
 DEV_VENDOR = ("DEV-ACME", "Acme Traders Pvt Ltd", "27AAPFU0939F1ZV", "27")
+POLICY_CODE = "AP-LIMITS"
+POLICY_BODY = "# Approval Limits\nInvoices up to INR 50,000 require one approver.\n"
+POLICY_RULES = {
+    "approval_tiers": [
+        {
+            "min_paise": 0,
+            "max_paise": 5_000_000,
+            "required_role": "approver",
+            "min_approvals": 1,
+        }
+    ]
+}
 
 
 async def main() -> None:
@@ -49,6 +73,7 @@ async def main() -> None:
     passwords = PasswordService()
     supplied = os.environ.get("DEV_SEED_PASSWORD")
     generated: str | None = None
+    policy_state = ""
     try:
         async with factory() as session:
             org = (
@@ -68,7 +93,8 @@ async def main() -> None:
                     ),
                     {"k": key, "d": description},
                 )
-                for role in GRANT_TO_ROLES:
+            for role, keys in ROLE_GRANTS.items():
+                for key in keys:
                     await session.execute(
                         text(
                             "INSERT INTO public.role_permissions (role_key, permission_key) "
@@ -106,64 +132,46 @@ async def main() -> None:
             elif supplied:
                 user.password_hash = passwords.hash_password(supplied)
 
-            await session.execute(
-                text(
-                    "INSERT INTO public.user_roles (org_id, user_id, role_key) "
-                    "VALUES (:o, :u, :r) ON CONFLICT DO NOTHING"
-                ),
-                {"o": org.id, "u": user.id, "r": USER_ROLE},
-            )
+            for role in USER_ROLES:
+                await session.execute(
+                    text(
+                        "INSERT INTO public.user_roles (org_id, user_id, role_key) "
+                        "VALUES (:o, :u, :r) ON CONFLICT DO NOTHING"
+                    ),
+                    {"o": org.id, "u": user.id, "r": role},
+                )
+
+            # Published through the real service so chunks, hashes and audit are correct.
             await set_tenant_context(session, org.id)
-            has_policy = (
+            existing = (
                 await session.execute(
                     text(
                         "SELECT 1 FROM public.policy_documents "
-                        "WHERE org_id = :o AND code = 'AP-LIMITS' AND status = 'active' LIMIT 1"
+                        "WHERE org_id = :o AND code = :c AND status = 'active' LIMIT 1"
                     ),
-                    {"o": org.id},
+                    {"o": org.id, "c": POLICY_CODE},
                 )
             ).first()
-            if has_policy is None:
-                policy_body = (
-                    "# Approval Limits\n"
-                    "Invoices up to INR 50,000 require one approver approval threshold.\n"
+            if existing is None:
+                await policies_svc.publish_policy_document(
+                    session,
+                    org.id,
+                    code=POLICY_CODE,
+                    title="Default Approval Limits",
+                    body_text=POLICY_BODY,
+                    rules_json=POLICY_RULES,
                 )
-                digest = hashlib.sha256(policy_body.encode("utf-8")).digest()
-                doc_id = (
-                    await session.execute(
-                        text(
-                            "INSERT INTO public.policy_documents "
-                            "(org_id, code, title, version_no, status, body_text, content_sha256, rules_json) "
-                            "VALUES (:o, 'AP-LIMITS', 'Default Approval Limits', 1, 'active', ":body, 
-                            ":sha, CAST(:rules AS jsonb)) RETURNING id"
-                        ),
-                        {
-                            "o": org.id,
-                            "body": policy_body,
-                            "sha": digest,
-                            "rules": (
-                                '{"approval_tiers":[{"min_paise":0,"max_paise":5000000,'
-                                '"required_role":"approver","min_approvals":1}]}'
-                            ),
-                        },
-                    )
-                ).scalar_one()
-                await session.execute(
-                    text(
-                        "INSERT INTO public.policy_chunks "
-                        "(org_id, policy_document_id, chunk_no, section_heading, body_text) "
-                        "VALUES (:o, :doc_id, 0, 'Approval Limits', "
-                        "'Invoices up to INR 50,000 require one approver approval threshold.')"
-                    ),
-                    {"o": org.id, "doc_id": doc_id},
-                )
+                policy_state = "published"
+            else:
+                policy_state = "already active"
             await session.commit()
     finally:
         await engine.dispose()
 
     print(f"dev org slug : {ORG_SLUG} (state code 27)")
-    print(f"dev user     : {EMAIL} (role {USER_ROLE})")
+    print(f"dev user     : {EMAIL} (roles {', '.join(USER_ROLES)})")
     print(f"dev vendor   : {DEV_VENDOR[1]} (GSTIN {DEV_VENDOR[2]})")
+    print(f"policy       : {POLICY_CODE} {policy_state}")
     if generated is not None:
         print(f"generated password (shown once): {generated}")
     elif supplied:
