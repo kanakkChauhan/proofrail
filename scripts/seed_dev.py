@@ -7,6 +7,7 @@ and printed once. Nothing secret is stored in this file.
 """
 
 import asyncio
+import hashlib
 import os
 import secrets
 
@@ -123,16 +124,22 @@ async def main() -> None:
                 )
             ).first()
             if has_policy is None:
+                policy_body = (
+                    "# Approval Limits\n"
+                    "Invoices up to INR 50,000 require one approver approval threshold.\n"
+                )
+                digest = hashlib.sha256(policy_body.encode("utf-8")).digest()
                 doc_id = (
                     await session.execute(
                         text(
                             "INSERT INTO public.policy_documents "
-                            "(org_id, code, title, version_no, status, rules_json) "
+                            "(org_id, code, title, version_no, status, content_sha256, rules_json) "
                             "VALUES (:o, 'AP-LIMITS', 'Default Approval Limits', 1, 'active', "
-                            "CAST(:rules AS jsonb)) RETURNING id"
+                            ":sha, CAST(:rules AS jsonb)) RETURNING id"
                         ),
                         {
                             "o": org.id,
+                            "sha": digest,
                             "rules": (
                                 '{"approval_tiers":[{"min_paise":0,"max_paise":5000000,'
                                 '"required_role":"approver","min_approvals":1}]}'
