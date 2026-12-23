@@ -1,4 +1,4 @@
-"""M9 bank-change request and verification session routes with CSRF + RBAC."""
+"""M10 bank-change request and verification session routes with CSRF + dedicated RBAC."""
 
 from datetime import datetime
 from typing import Annotated, Literal
@@ -13,8 +13,11 @@ from app.services import bank_change as bcr_svc
 
 router = APIRouter(prefix="/bank-changes", tags=["bank-changes"])
 
-ReadPrincipal = Annotated[Principal, Depends(require_permission("invoice.read"))]
-ApprovePrincipal = Annotated[Principal, Depends(require_permission("invoice.approve"))]
+BankReadPrincipal = Annotated[Principal, Depends(require_permission("bank_change.read"))]
+BankCreatePrincipal = Annotated[Principal, Depends(require_permission("bank_change.create"))]
+BankVerifyPrincipal = Annotated[Principal, Depends(require_permission("bank_change.verify"))]
+BankApplyPrincipal = Annotated[Principal, Depends(require_permission("bank_change.apply"))]
+BankRejectPrincipal = Annotated[Principal, Depends(require_permission("bank_change.reject"))]
 
 
 class BankChangeOut(BaseModel):
@@ -76,9 +79,31 @@ class ApplyBankChangeRequest(BaseModel):
     approval_id: UUID
 
 
+class RejectBankChangeRequest(BaseModel):
+    """Payload to reject, flag for fraud review, or cancel a bank-change request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_state: Literal["REJECTED", "FRAUD_REVIEW", "CANCELLED"] = "REJECTED"
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _to_out(r: bcr_svc.BankChangeRecord) -> BankChangeOut:
+    return BankChangeOut(
+        id=r.id,
+        vendor_id=r.vendor_id,
+        state=r.state,
+        requested_last4=r.requested_last4,
+        requested_ifsc=r.requested_ifsc,
+        verification_session_id=r.verification_session_id,
+        approval_id=r.approval_id,
+        applied_at=r.applied_at,
+    )
+
+
 @router.get("", response_model=list[BankChangeOut])
 async def list_bank_changes_route(
-    _principal: ReadPrincipal,
+    _principal: BankReadPrincipal,
     session: DbSession,
     vendor_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
@@ -86,25 +111,13 @@ async def list_bank_changes_route(
     """List bank-change requests for the current tenant."""
     records = await bcr_svc.list_bank_change_requests(session, vendor_id=vendor_id, limit=limit)
     await session.commit()
-    return [
-        BankChangeOut(
-            id=r.id,
-            vendor_id=r.vendor_id,
-            state=r.state,
-            requested_last4=r.requested_last4,
-            requested_ifsc=r.requested_ifsc,
-            verification_session_id=r.verification_session_id,
-            approval_id=r.approval_id,
-            applied_at=r.applied_at,
-        )
-        for r in records
-    ]
+    return [_to_out(r) for r in records]
 
 
 @router.post("", response_model=BankChangeOut, dependencies=[Depends(require_csrf)])
 async def create_bank_change_route(
     body: CreateBankChangeRequest,
-    principal: ApprovePrincipal,
+    principal: BankCreatePrincipal,
     session: DbSession,
     request_id: RequestId,
 ) -> BankChangeOut:
@@ -120,16 +133,7 @@ async def create_bank_change_route(
         request_id=request_id,
     )
     await session.commit()
-    return BankChangeOut(
-        id=record.id,
-        vendor_id=record.vendor_id,
-        state=record.state,
-        requested_last4=record.requested_last4,
-        requested_ifsc=record.requested_ifsc,
-        verification_session_id=record.verification_session_id,
-        approval_id=record.approval_id,
-        applied_at=record.applied_at,
-    )
+    return _to_out(record)
 
 
 @router.post(
@@ -140,11 +144,11 @@ async def create_bank_change_route(
 async def start_verification_route(
     bcr_id: UUID,
     body: StartVerificationRequest,
-    principal: ApprovePrincipal,
+    principal: BankVerifyPrincipal,
     session: DbSession,
     request_id: RequestId,
 ) -> StartVerificationResponse:
-    """Start a verification session for a bank-change request."""
+    """Start a verification session against a pre-registered vendor contact."""
     rec, code = await bcr_svc.start_verification_session(
         session,
         principal.org_id,
@@ -173,7 +177,7 @@ async def start_verification_route(
 async def confirm_verification_route(
     vs_id: UUID,
     body: ConfirmVerificationRequest,
-    principal: ApprovePrincipal,
+    principal: BankVerifyPrincipal,
     session: DbSession,
     request_id: RequestId,
 ) -> dict[str, str]:
@@ -198,11 +202,11 @@ async def confirm_verification_route(
 async def apply_bank_change_route(
     bcr_id: UUID,
     body: ApplyBankChangeRequest,
-    principal: ApprovePrincipal,
+    principal: BankApplyPrincipal,
     session: DbSession,
     request_id: RequestId,
 ) -> BankChangeOut:
-    """Link an approved M8 approval and apply the verified bank-change request."""
+    """Link an approved M8 approval and activate the verified bank account."""
     record = await bcr_svc.link_approval_and_apply(
         session,
         principal.org_id,
@@ -213,13 +217,30 @@ async def apply_bank_change_route(
         request_id=request_id,
     )
     await session.commit()
-    return BankChangeOut(
-        id=record.id,
-        vendor_id=record.vendor_id,
-        state=record.state,
-        requested_last4=record.requested_last4,
-        requested_ifsc=record.requested_ifsc,
-        verification_session_id=record.verification_session_id,
-        approval_id=record.approval_id,
-        applied_at=record.applied_at,
+    return _to_out(record)
+
+
+@router.post(
+    "/{bcr_id}/reject",
+    response_model=BankChangeOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def reject_bank_change_route(
+    bcr_id: UUID,
+    body: RejectBankChangeRequest,
+    principal: BankRejectPrincipal,
+    session: DbSession,
+    request_id: RequestId,
+) -> BankChangeOut:
+    """Reject, flag for fraud review, or cancel a bank-change request."""
+    record = await bcr_svc.reject_or_cancel_bank_change(
+        session,
+        principal.org_id,
+        bcr_id,
+        target_state=body.target_state,
+        reason=body.reason,
+        actor_ref=f"user:{principal.user_id}",
+        request_id=request_id,
     )
+    await session.commit()
+    return _to_out(record)

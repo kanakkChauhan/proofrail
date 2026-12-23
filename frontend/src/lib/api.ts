@@ -1,5 +1,6 @@
 import type { ApprovalItemOut } from "../components/ApprovalsPanel";
 import type { PaymentItemOut } from "../components/PaymentPanel";
+import type { BankChangeItemOut } from "../components/BankChangePanel";
 import type {
   AgentProposalOut,
   ApiErrorPayload,
@@ -235,6 +236,34 @@ export class ProofrailApiClient {
     still_pending: number;
   }> {
     return this.request("POST", "/api/v1/payments/reconcile");
+  }
+
+  async listBankChanges(vendorId?: string, limit = 50): Promise<BankChangeItemOut[]> {
+    const query = vendorId
+      ? `?vendor_id=${encodeURIComponent(vendorId)}&limit=${limit}`
+      : `?limit=${limit}`;
+    return this.request<BankChangeItemOut[]>("GET", `/api/v1/bank-changes${query}`);
+  }
+
+  async createBankChange(
+    vendorId: string,
+    accountNumber: string,
+    ifsc: string,
+  ): Promise<BankChangeItemOut> {
+    return this.request<BankChangeItemOut>("POST", "/api/v1/bank-changes", {
+      vendor_id: vendorId,
+      account_number: accountNumber,
+      ifsc,
+    });
+  }
+
+  async rejectBankChange(
+    bcrId: string,
+    targetState: "REJECTED" | "FRAUD_REVIEW" | "CANCELLED",
+  ): Promise<BankChangeItemOut> {
+    return this.request<BankChangeItemOut>("POST", `/api/v1/bank-changes/${bcrId}/reject`, {
+      target_state: targetState,
+    });
   }
 
   async listAuditEvents(subjectId?: string, limit = 25): Promise<AuditEventOut[]> {

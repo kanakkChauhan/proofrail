@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { ApprovalsPanel, type ApprovalItemOut } from "./components/ApprovalsPanel";
 import { InvoiceQueue } from "./components/InvoiceQueue";
 import { PaymentPanel, type PaymentItemOut } from "./components/PaymentPanel";
+import { BankChangePanel, type BankChangeItemOut } from "./components/BankChangePanel";
 import { InvoiceReviewPanel } from "./components/InvoiceReviewPanel";
 import { LoginPanel } from "./components/LoginPanel";
 import { OpsBar } from "./components/OpsBar";
@@ -53,6 +54,7 @@ export function App(): ReactElement {
   const [proposals, setProposals] = useState<AgentProposalOut[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItemOut[]>([]);
   const [payments, setPayments] = useState<PaymentItemOut[]>([]);
+  const [bankChanges, setBankChanges] = useState<BankChangeItemOut[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventOut[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -80,6 +82,11 @@ export function App(): ReactElement {
           setPayments(await api.listPayments(invoiceId, 20));
         } else {
           setPayments([]);
+        }
+        if (invDetail.vendor_id && hasPermission(principal, "bank_change.read")) {
+          setBankChanges(await api.listBankChanges(invDetail.vendor_id, 20));
+        } else {
+          setBankChanges([]);
         }
 
         if (hasPermission(principal, "agent.read")) {
@@ -318,6 +325,24 @@ export function App(): ReactElement {
             void runAction("payment-reconcile", async () => {
               const r = await api.reconcilePayments();
               return `Reconciled ${r.checked}: ${r.confirmed} confirmed, ${r.failed} failed, ${r.still_pending} pending.`;
+            });
+          }}
+        />
+        <BankChangePanel
+          me={me}
+          invoice={detail}
+          requests={bankChanges}
+          busy={busyAction !== null}
+          onCreateRequest={(vendorId, acct, ifsc) => {
+            void runAction("bcr-create", async () => {
+              const r = await api.createBankChange(vendorId, acct, ifsc);
+              return `Bank-change ${r.id.slice(0, 8)} submitted (${r.state}).`;
+            });
+          }}
+          onRejectRequest={(bcrId, targetState) => {
+            void runAction("bcr-reject", async () => {
+              const r = await api.rejectBankChange(bcrId, targetState);
+              return `Bank-change ${r.id.slice(0, 8)} marked ${r.state}.`;
             });
           }}
         />

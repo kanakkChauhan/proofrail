@@ -40,6 +40,11 @@ PERMISSIONS = {
     "payment.read": "Read payment instructions",
     "payment.reconcile": "Reconcile stale sent payments",
     "audit.read": "Read append-only tenant audit events",
+    "bank_change.read": "Read vendor bank-change requests",
+    "bank_change.create": "Submit vendor bank-change requests",
+    "bank_change.verify": "Verify vendor bank-change sessions",
+    "bank_change.apply": "Apply verified vendor bank changes",
+    "bank_change.reject": "Reject or cancel bank-change requests",
 }
 CLERK_PERMISSIONS = (
     "document.upload",

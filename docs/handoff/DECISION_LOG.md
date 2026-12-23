@@ -209,3 +209,9 @@ Added `verification_sessions` (RLS, grants), wired the deferred `bank_change_req
 1. Added `payment_instructions` and append-only `payment_status_history` (RLS, grants, triggers) in `0011_m9_payments` with dedicated `payment.create`, `payment.read`, `payment.reconcile`, and `audit.read` (`org_admin`-only) permissions.
 2. Added deterministic in-process `SimulatedErpClient` (`app/erp/simulated.py`) with test-only fault injection disabled by default and unreachable from HTTP. Payment submission commits `SENT` in Transaction 1 before calling ERP, then settles `CONFIRMED`/`FAILED` + invoice state + audit in Transaction 2.
 3. Cleared `audit.read` debt on `/api/v1/ops/audit`. Remaining open debt: dev seed dual roles (`clerk` + `org_admin`) and voice verification simulator-only channel (M10 part 1).
+
+## D-024 - M10 part 2: Bank-change pre-registered contacts, account activation, dedicated RBAC, and UI (2026-12-23)
+
+1. Added migration `0012_m10_bank_change_permissions` granting dedicated `bank_change.read/create/verify/apply/reject` permissions to `org_admin`.
+2. Enforced active pre-registered `vendor_contacts` matching the channel in `start_verification_session`, attempt-budget retries before `VERIFICATION_FAILED`, keyed HMAC-SHA256 (`payee_hmac_key`), and atomic trusted `vendor_bank_accounts` supersession + activation + `fact_versions` (`verified`) on `APPLIED`.
+3. Added `POST /api/v1/bank-changes/{id}/reject` and frontend `BankChangePanel` + Vitest.

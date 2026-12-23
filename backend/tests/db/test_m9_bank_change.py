@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import httpx
@@ -16,7 +17,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.bank_changes import router as bank_changes_router
 from app.config import Settings
 from app.db.models.identity import Organization, Permission, Role, RolePermission, User, UserRole
-from app.db.models.vendors import Vendor
+from app.db.models.vendors import Vendor, VendorContact
 from app.db.session import set_tenant_context
 from app.domain.errors import DomainError
 from app.security.passwords import PasswordService
@@ -79,7 +80,13 @@ async def _seed_m9_env(db: AsyncSession) -> M9Env:
     role_key = f"m9_role_{uuid4().hex[:8]}"
     db.add(Role(key=role_key, description="synthetic m9 role"))
     await db.flush()
-    for perm_key in ("invoice.read", "invoice.approve"):
+    for perm_key in (
+        "bank_change.read",
+        "bank_change.create",
+        "bank_change.verify",
+        "bank_change.apply",
+        "bank_change.reject",
+    ):
         if await db.get(Permission, perm_key) is None:
             db.add(Permission(key=perm_key, description=perm_key))
             await db.flush()
@@ -101,6 +108,18 @@ async def _seed_m9_env(db: AsyncSession) -> M9Env:
         status="active",
     )
     db.add(vendor)
+    await db.flush()
+    db.add(
+        VendorContact(
+            org_id=org.id,
+            vendor_id=vendor.id,
+            kind="phone",
+            value="+919876543210",
+            registered_at=datetime.now(UTC),
+            registered_via="onboarding",
+            status="active",
+        )
+    )
     await db.flush()
 
     return M9Env(

@@ -1,8 +1,20 @@
-"""Pure domain state machine and guards for M9 vendor bank-change verification."""
+"""Pure domain state machine and guards for M10 vendor bank-change verification."""
 
 from datetime import datetime
 
 from app.domain.errors import ForbiddenError, IllegalTransitionError, ValidationError
+
+TERMINAL_BANK_CHANGE_STATES = frozenset({"APPLIED", "REJECTED", "CANCELLED", "EXPIRED"})
+VERIFIABLE_BANK_CHANGE_STATES = frozenset({"SUBMITTED", "PRECHECK_OK", "VERIFYING"})
+
+
+def expected_contact_kind(channel: str) -> str:
+    """Map verification channel to required pre-registered vendor_contacts.kind."""
+    if channel in ("phone_callback", "dtmf_pin"):
+        return "phone"
+    if channel == "email_otp":
+        return "email"
+    raise ValidationError(f"Unsupported verification channel: {channel}")
 
 
 def validate_bank_change_payload(*, ifsc: str, account_last4: str) -> tuple[str, str]:
@@ -16,6 +28,24 @@ def validate_bank_change_payload(*, ifsc: str, account_last4: str) -> tuple[str,
     return norm_ifsc, norm_last4
 
 
+def validate_start_verification(
+    *,
+    bcr_state: str,
+    contact_registered_active: bool,
+) -> None:
+    """Fail closed if bank-change state is not verifiable or contact is not pre-registered."""
+    if bcr_state not in VERIFIABLE_BANK_CHANGE_STATES:
+        raise IllegalTransitionError(
+            f"Cannot start verification from bank-change state {bcr_state}.",
+            details={"reason": "invalid_verify_state", "state": bcr_state},
+        )
+    if not contact_registered_active:
+        raise IllegalTransitionError(
+            "Verification target must match an active pre-registered vendor contact.",
+            details={"reason": "unregistered_vendor_contact"},
+        )
+
+
 def validate_verification_challenge(
     *,
     session_status: str,
@@ -25,7 +55,7 @@ def validate_verification_challenge(
     now: datetime,
     code_matches: bool,
 ) -> str:
-    """Return 'verified' or 'failed' after enforcing expiry, attempt budget, and code match."""
+    """Return 'verified', 'pending' (retryable), or 'failed' (attempts exhausted)."""
     if session_status != "pending":
         raise IllegalTransitionError(
             f"Verification session is already {session_status}.",
@@ -41,7 +71,9 @@ def validate_verification_challenge(
             "Maximum verification attempts exceeded.",
             details={"reason": "max_attempts_exceeded"},
         )
-    return "verified" if code_matches else "failed"
+    if code_matches:
+        return "verified"
+    return "failed" if (attempts + 1) >= max_attempts else "pending"
 
 
 def validate_apply_bank_change(
@@ -73,3 +105,14 @@ def validate_apply_bank_change(
             "Segregation of duties: requester cannot apply their own bank change.",
             details={"reason": "sod_cannot_apply_own_request"},
         )
+
+
+def validate_reject_or_cancel(*, state: str, target_state: str) -> None:
+    """Allow REJECTED, FRAUD_REVIEW, or CANCELLED only from non-terminal states."""
+    if state in TERMINAL_BANK_CHANGE_STATES:
+        raise IllegalTransitionError(
+            f"Bank change request is already in terminal state {state}.",
+            details={"reason": "already_terminal", "state": state},
+        )
+    if target_state not in ("REJECTED", "FRAUD_REVIEW", "CANCELLED"):
+        raise ValidationError(f"Invalid termination target state: {target_state}")
