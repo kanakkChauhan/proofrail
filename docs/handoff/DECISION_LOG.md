@@ -200,6 +200,12 @@ Debt: (a) no vision/OCR for scans; (b) unit prices beyond two decimals rounded t
 1. Added `approvals` and append-only `approval_decisions` tables (RLS, grants, triggers) and wired the deferred `bank_change_requests.approval_id` FK in `0009_m8_approvals`.
 2. Debt note: `/api/v1/ops/audit` needs a dedicated `audit.read` permission; `scripts/seed_dev.py` holds both `clerk` and `org_admin` roles for local convenience only.
 
-## D-022 - M9: Bank-change verification sessions and deferred FK (2026-12-22)
+## D-022 - M10 part 1: Bank-change verification sessions and deferred FK (2026-12-22)
 
 Added `verification_sessions` (RLS, grants), wired the deferred `bank_change_requests.verification_session_id` FK in `0010_m9_bank_change_verification`, and added verification + maker-checker apply service/routes.
+
+## D-023 - M9: Simulated ERP, payment instructions, reconciliation, and audit.read (2026-12-23)
+
+1. Added `payment_instructions` and append-only `payment_status_history` (RLS, grants, triggers) in `0011_m9_payments` with dedicated `payment.create`, `payment.read`, `payment.reconcile`, and `audit.read` (`org_admin`-only) permissions.
+2. Added deterministic in-process `SimulatedErpClient` (`app/erp/simulated.py`) with test-only fault injection disabled by default and unreachable from HTTP. Payment submission commits `SENT` in Transaction 1 before calling ERP, then settles `CONFIRMED`/`FAILED` + invoice state + audit in Transaction 2.
+3. Cleared `audit.read` debt on `/api/v1/ops/audit`. Remaining open debt: dev seed dual roles (`clerk` + `org_admin`) and voice verification simulator-only channel (M10 part 1).

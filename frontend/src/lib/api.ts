@@ -1,4 +1,5 @@
 import type { ApprovalItemOut } from "../components/ApprovalsPanel";
+import type { PaymentItemOut } from "../components/PaymentPanel";
 import type {
   AgentProposalOut,
   ApiErrorPayload,
@@ -206,6 +207,34 @@ export class ProofrailApiClient {
       decision,
       reason: reason?.trim() ? reason.trim() : null,
     });
+  }
+
+  async listPayments(invoiceId?: string, limit = 50): Promise<PaymentItemOut[]> {
+    const query = invoiceId
+      ? `?invoice_id=${encodeURIComponent(invoiceId)}&limit=${limit}`
+      : `?limit=${limit}`;
+    return this.request<PaymentItemOut[]>("GET", `/api/v1/payments${query}`);
+  }
+
+  async createPayment(
+    invoiceId: string,
+    amountPaise: number,
+    idempotencyKey: string,
+  ): Promise<PaymentItemOut> {
+    return this.request<PaymentItemOut>("POST", "/api/v1/payments", {
+      invoice_id: invoiceId,
+      amount_paise: amountPaise,
+      idempotency_key: idempotencyKey,
+    });
+  }
+
+  async reconcilePayments(): Promise<{
+    checked: number;
+    confirmed: number;
+    failed: number;
+    still_pending: number;
+  }> {
+    return this.request("POST", "/api/v1/payments/reconcile");
   }
 
   async listAuditEvents(subjectId?: string, limit = 25): Promise<AuditEventOut[]> {

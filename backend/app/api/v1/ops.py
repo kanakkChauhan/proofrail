@@ -16,6 +16,7 @@ from app.observability import RequestMetrics
 router = APIRouter(prefix="/ops", tags=["ops"])
 
 OpsReadPrincipal = Annotated[Principal, Depends(require_permission("invoice.read"))]
+AuditReadPrincipal = Annotated[Principal, Depends(require_permission("audit.read"))]
 
 
 class HttpMetricsOut(BaseModel):
@@ -126,7 +127,7 @@ async def ops_summary(
 
 @router.get("/audit", response_model=list[AuditEventOut])
 async def list_audit_events(
-    _principal: OpsReadPrincipal,
+    _principal: AuditReadPrincipal,
     session: DbSession,
     subject_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,

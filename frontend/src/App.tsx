@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import { ApprovalsPanel, type ApprovalItemOut } from "./components/ApprovalsPanel";
 import { InvoiceQueue } from "./components/InvoiceQueue";
+import { PaymentPanel, type PaymentItemOut } from "./components/PaymentPanel";
 import { InvoiceReviewPanel } from "./components/InvoiceReviewPanel";
 import { LoginPanel } from "./components/LoginPanel";
 import { OpsBar } from "./components/OpsBar";
@@ -51,6 +52,7 @@ export function App(): ReactElement {
   const [claims, setClaims] = useState<InvoiceClaimsResponse | null>(null);
   const [proposals, setProposals] = useState<AgentProposalOut[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItemOut[]>([]);
+  const [payments, setPayments] = useState<PaymentItemOut[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventOut[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -61,16 +63,24 @@ export function App(): ReactElement {
   const loadSelectedInvoice = useCallback(
     async (invoiceId: string, principal: MeResponse) => {
       try {
-        const [invDetail, invClaims, invAudit, invApprovals] = await Promise.all([
+        const [invDetail, invClaims, invApprovals] = await Promise.all([
           api.getInvoice(invoiceId),
           api.getInvoiceClaims(invoiceId),
-          api.listAuditEvents(invoiceId, 25),
           api.listApprovals(invoiceId, 20),
         ]);
         setApprovals(invApprovals);
         setDetail(invDetail);
         setClaims(invClaims);
-        setAuditEvents(invAudit);
+        if (hasPermission(principal, "audit.read")) {
+          setAuditEvents(await api.listAuditEvents(invoiceId, 25));
+        } else {
+          setAuditEvents([]);
+        }
+        if (hasPermission(principal, "payment.read")) {
+          setPayments(await api.listPayments(invoiceId, 20));
+        } else {
+          setPayments([]);
+        }
 
         if (hasPermission(principal, "agent.read")) {
           setProposals(await api.listProposals(invoiceId));
@@ -290,6 +300,25 @@ export function App(): ReactElement {
                 setPanelError(describeError(err));
               }
             })();
+          }}
+        />
+        <PaymentPanel
+          me={me}
+          invoice={detail}
+          payments={payments}
+          busy={busyAction !== null}
+          onCreatePayment={(amountPaise, idempotencyKey) => {
+            if (!selectedId) return;
+            void runAction("payment-create", async () => {
+              const r = await api.createPayment(selectedId, amountPaise, idempotencyKey);
+              return `Payment ${r.id.slice(0, 8)} is ${r.status} (${r.erp_reference ?? "pending"}).`;
+            });
+          }}
+          onReconcile={() => {
+            void runAction("payment-reconcile", async () => {
+              const r = await api.reconcilePayments();
+              return `Reconciled ${r.checked}: ${r.confirmed} confirmed, ${r.failed} failed, ${r.still_pending} pending.`;
+            });
           }}
         />
         <ApprovalsPanel

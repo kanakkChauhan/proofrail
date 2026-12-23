@@ -83,11 +83,14 @@ async def _seed_ops_env(db: AsyncSession) -> OpsEnv:
     role_key = f"ops_role_{uuid4().hex[:8]}"
     db.add(Role(key=role_key, description="synthetic ops role"))
     await db.flush()
-    perm_name = "invoice.read"
-    if await db.get(Permission, perm_name) is None:
-        db.add(Permission(key=perm_name, description="read invoices"))
-        await db.flush()
-    db.add(RolePermission(role_key=role_key, permission_key=perm_name))
+    for perm_name, perm_desc in (
+        ("invoice.read", "read invoices"),
+        ("audit.read", "read audit events"),
+    ):
+        if await db.get(Permission, perm_name) is None:
+            db.add(Permission(key=perm_name, description=perm_desc))
+            await db.flush()
+        db.add(RolePermission(role_key=role_key, permission_key=perm_name))
     db.add(UserRole(org_id=org.id, user_id=user.id, role_key=role_key))
     db.add(UserRole(org_id=other.id, user_id=other_user.id, role_key=role_key))
     await db.flush()

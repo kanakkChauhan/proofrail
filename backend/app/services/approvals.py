@@ -357,7 +357,7 @@ async def decide_approval(
         audit_event = APPROVAL_REJECTED_EVENT
     elif approved_count >= int(appr.min_approvals):
         next_appr_status = "approved"
-        next_inv_status = "READY_FOR_PAYMENT"
+        next_inv_status = "APPROVED"
         audit_event = APPROVAL_APPROVED_EVENT
     else:
         next_appr_status = "pending"

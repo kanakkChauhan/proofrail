@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     ai_input_micro_usd_per_mtok: int = 0
     ai_output_micro_usd_per_mtok: int = 0
     payee_hmac_key: SecretStr = SecretStr("dev-only-hmac-key-change-me")
+    payment_bank_change_cooling_off_hours: int = 24
+    payment_reconcile_timeout_seconds: int = 300
 
 
 @lru_cache(maxsize=1)

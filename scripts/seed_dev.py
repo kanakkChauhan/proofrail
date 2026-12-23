@@ -35,6 +35,11 @@ PERMISSIONS = {
     "agent.read": "Read agent runs and proposals",
     "agent.run": "Run read-and-propose-only invoice investigations",
     "agent.review": "Approve or reject agent proposals",
+    "invoice.approve": "Approve or reject invoices",
+    "payment.create": "Create and submit payment instructions",
+    "payment.read": "Read payment instructions",
+    "payment.reconcile": "Reconcile stale sent payments",
+    "audit.read": "Read append-only tenant audit events",
 }
 CLERK_PERMISSIONS = (
     "document.upload",

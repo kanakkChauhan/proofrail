@@ -16,6 +16,7 @@ from app.api.v1.bank_changes import router as bank_changes_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.invoices import router as invoices_router
 from app.api.v1.ops import router as ops_router
+from app.api.v1.payments import router as payments_router
 from app.api.v1.policies import router as policies_router
 from app.config import get_settings
 from app.db.session import build_engine, build_session_factory
@@ -68,6 +69,7 @@ app.include_router(policies_router, prefix="/api/v1")
 app.include_router(agent_router, prefix="/api/v1")
 app.include_router(approvals_router, prefix="/api/v1")
 app.include_router(bank_changes_router, prefix="/api/v1")
+app.include_router(payments_router, prefix="/api/v1")
 app.include_router(ops_router, prefix="/api/v1")
 
 
