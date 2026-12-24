@@ -1,6 +1,7 @@
 import type { ApprovalItemOut } from "../components/ApprovalsPanel";
 import type { PaymentItemOut } from "../components/PaymentPanel";
 import type { BankChangeItemOut } from "../components/BankChangePanel";
+import type { EvidencePackSummaryOut } from "../components/LedgerPanel";
 import type {
   AgentProposalOut,
   ApiErrorPayload,
@@ -283,6 +284,27 @@ export class ProofrailApiClient {
     return this.request<BankChangeItemOut>("POST", `/api/v1/bank-changes/${bcrId}/reject`, {
       target_state: targetState,
     });
+  }
+
+  async listEvidencePacks(invoiceId?: string, limit = 20): Promise<EvidencePackSummaryOut[]> {
+    const query = invoiceId
+      ? `?invoice_id=${encodeURIComponent(invoiceId)}&limit=${limit}`
+      : `?limit=${limit}`;
+    return this.request<EvidencePackSummaryOut[]>("GET", `/api/v1/ledger/packs${query}`);
+  }
+
+  async sealEvidencePack(invoiceId: string): Promise<EvidencePackSummaryOut> {
+    return this.request<EvidencePackSummaryOut>("POST", `/api/v1/ledger/invoices/${invoiceId}/seal`);
+  }
+
+  async verifyEvidencePack(packId: string): Promise<{
+    pack_id: string;
+    valid: boolean;
+    stored_sha256_hex: string;
+    computed_sha256_hex: string;
+    reason: string | null;
+  }> {
+    return this.request("POST", `/api/v1/ledger/packs/${packId}/verify`);
   }
 
   async listAuditEvents(subjectId?: string, limit = 25): Promise<AuditEventOut[]> {

@@ -45,6 +45,8 @@ PERMISSIONS = {
     "bank_change.verify": "Verify vendor bank-change sessions",
     "bank_change.apply": "Apply verified vendor bank changes",
     "bank_change.reject": "Reject or cancel bank-change requests",
+    "ledger.read": "Read and verify sealed AP evidence packs",
+    "ledger.export": "Seal new tamper-evident AP evidence packs",
 }
 CLERK_PERMISSIONS = (
     "document.upload",

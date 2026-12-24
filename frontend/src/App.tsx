@@ -5,6 +5,7 @@ import { ApprovalsPanel, type ApprovalItemOut } from "./components/ApprovalsPane
 import { InvoiceQueue } from "./components/InvoiceQueue";
 import { PaymentPanel, type PaymentItemOut } from "./components/PaymentPanel";
 import { BankChangePanel, type BankChangeItemOut } from "./components/BankChangePanel";
+import { LedgerPanel, type EvidencePackSummaryOut } from "./components/LedgerPanel";
 import { InvoiceReviewPanel } from "./components/InvoiceReviewPanel";
 import { LoginPanel } from "./components/LoginPanel";
 import { OpsBar } from "./components/OpsBar";
@@ -56,6 +57,7 @@ export function App(): ReactElement {
   const [payments, setPayments] = useState<PaymentItemOut[]>([]);
   const [bankChanges, setBankChanges] = useState<BankChangeItemOut[]>([]);
   const [bcrApprovals, setBcrApprovals] = useState<ApprovalItemOut[]>([]);
+  const [evidencePacks, setEvidencePacks] = useState<EvidencePackSummaryOut[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventOut[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -94,6 +96,12 @@ export function App(): ReactElement {
         } else {
           setBankChanges([]);
           setBcrApprovals([]);
+        }
+
+        if (hasPermission(principal, "ledger.read")) {
+          setEvidencePacks(await api.listEvidencePacks(invoiceId, 20));
+        } else {
+          setEvidencePacks([]);
         }
 
         if (hasPermission(principal, "agent.read")) {
@@ -363,6 +371,26 @@ export function App(): ReactElement {
             void runAction("bcr-reject", async () => {
               const r = await api.rejectBankChange(bcrId, targetState);
               return `Bank-change ${r.id.slice(0, 8)} marked ${r.state}.`;
+            });
+          }}
+        />
+        <LedgerPanel
+          me={me}
+          invoice={detail}
+          packs={evidencePacks}
+          busy={busyAction !== null}
+          onSealPack={(invId) => {
+            void runAction("ledger-seal", async () => {
+              const r = await api.sealEvidencePack(invId);
+              return `Evidence pack ${r.id.slice(0, 8)} sealed (${r.pack_sha256_hex.slice(0, 12)}…).`;
+            });
+          }}
+          onVerifyPack={(packId) => {
+            void runAction("ledger-verify", async () => {
+              const r = await api.verifyEvidencePack(packId);
+              return r.valid
+                ? `Pack ${r.pack_id.slice(0, 8)} verified OK (${r.computed_sha256_hex.slice(0, 12)}…).`
+                : `Pack ${r.pack_id.slice(0, 8)} FAILED verification: ${r.reason ?? "mismatch"}.`;
             });
           }}
         />

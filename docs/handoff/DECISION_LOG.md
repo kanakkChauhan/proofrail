@@ -224,3 +224,10 @@ Added `verification_sessions` (RLS, grants), wired the deferred `bank_change_req
 4. Migration `0013_d025_approval_binding` adds `subject_type`/`subject_id`/`consumed_at` to `approvals` and binds bank-change approvals (`required_role='controller'`, requester cannot decide, atomic consumption on apply).
 5. AES-256-GCM encryption (`cryptography==50.0.2`, released 2026-09-30) via `account_enc_key` (32-byte base64, required outside dev/test); decrypted only inside `SimulatedErpClient`.
 6. Payment hardening: active vendor check, `SENT`-retry open-BCR and cooling-off re-checks, `payee_mismatch` check against vendor master, nested-savepoint `IntegrityError` idempotency re-read, stored `erp_reference` verification in reconcile, and `invoices.row_version` bumps.
+
+## D-026 - M11: Tamper-evident AP provenance ledger & evidence packs (2026-12-24)
+
+1. Added migration `0014_m11_evidence_ledger` creating append-only `public.evidence_packs` (RLS `tenant_isolation`, `UPDATE`/`DELETE`/`TRUNCATE` immutability triggers, `SELECT`/`INSERT`-only grants to `proofrail_app`) and dedicated `ledger.read` / `ledger.export` permissions for `org_admin`.
+2. Implemented pure canonical SHA-256 sealing and offline verifier (`app/ledger/pack.py`) blocking forbidden secret/ciphertext fields (`account_enc`, `challenge_code_hash`, etc.).
+3. `POST /api/v1/ledger/invoices/{id}/seal` verifies the live tenant audit hash chain fail-closed before sealing and appends `ledger.evidence_pack_sealed` to `audit_events`.
+4. Added `LedgerPanel` UI + Vitest test wired into `api.ts` and `App.tsx`.
