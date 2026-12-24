@@ -6,6 +6,7 @@ import { InvoiceQueue } from "./components/InvoiceQueue";
 import { PaymentPanel, type PaymentItemOut } from "./components/PaymentPanel";
 import { BankChangePanel, type BankChangeItemOut } from "./components/BankChangePanel";
 import { LedgerPanel, type EvidencePackSummaryOut } from "./components/LedgerPanel";
+import { VendorMasterPanel, type VendorDetailOut } from "./components/VendorMasterPanel";
 import { InvoiceReviewPanel } from "./components/InvoiceReviewPanel";
 import { LoginPanel } from "./components/LoginPanel";
 import { OpsBar } from "./components/OpsBar";
@@ -58,6 +59,7 @@ export function App(): ReactElement {
   const [bankChanges, setBankChanges] = useState<BankChangeItemOut[]>([]);
   const [bcrApprovals, setBcrApprovals] = useState<ApprovalItemOut[]>([]);
   const [evidencePacks, setEvidencePacks] = useState<EvidencePackSummaryOut[]>([]);
+  const [vendorDetail, setVendorDetail] = useState<VendorDetailOut | null>(null);
   const [auditEvents, setAuditEvents] = useState<AuditEventOut[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -96,6 +98,12 @@ export function App(): ReactElement {
         } else {
           setBankChanges([]);
           setBcrApprovals([]);
+        }
+
+        if (invDetail.vendor_id && hasPermission(principal, "vendor.read")) {
+          setVendorDetail(await api.getVendor(invDetail.vendor_id));
+        } else {
+          setVendorDetail(null);
         }
 
         if (hasPermission(principal, "ledger.read")) {
@@ -340,6 +348,29 @@ export function App(): ReactElement {
             void runAction("payment-reconcile", async () => {
               const r = await api.reconcilePayments();
               return `Reconciled ${r.checked}: ${r.confirmed} confirmed, ${r.failed} failed, ${r.still_pending} pending.`;
+            });
+          }}
+        />
+        <VendorMasterPanel
+          me={me}
+          detail={vendorDetail}
+          busy={busyAction !== null}
+          onUpdateVendorStatus={(vid, status) => {
+            void runAction("vendor-status", async () => {
+              const r = await api.updateVendorStatus(vid, status);
+              return `Vendor ${r.code} is now ${r.status} (epoch E${r.evidence_epoch}).`;
+            });
+          }}
+          onRegisterContact={(vid, kind, val, lbl) => {
+            void runAction("vendor-contact-add", async () => {
+              const r = await api.registerVendorContact(vid, kind, val, lbl);
+              return `Registered ${r.kind} contact ${r.value}.`;
+            });
+          }}
+          onUpdateContactStatus={(vid, cid, status) => {
+            void runAction("vendor-contact-status", async () => {
+              const r = await api.updateVendorContactStatus(vid, cid, status);
+              return `Contact ${r.value} marked ${r.status}.`;
             });
           }}
         />

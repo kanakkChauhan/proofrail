@@ -231,3 +231,10 @@ Added `verification_sessions` (RLS, grants), wired the deferred `bank_change_req
 2. Implemented pure canonical SHA-256 sealing and offline verifier (`app/ledger/pack.py`) blocking forbidden secret/ciphertext fields (`account_enc`, `challenge_code_hash`, etc.).
 3. `POST /api/v1/ledger/invoices/{id}/seal` verifies the live tenant audit hash chain fail-closed before sealing and appends `ledger.evidence_pack_sealed` to `audit_events`.
 4. Added `LedgerPanel` UI + Vitest test wired into `api.ts` and `App.tsx`.
+
+## D-027 - M12: Vendor & pre-registered contact master and worker maintenance jobs (2026-12-24)
+
+1. Added migration `0015_m12_vendor_perms` granting dedicated `vendor.read`, `vendor.manage`, and `jobs.enqueue` permissions to `org_admin`.
+2. Added pure vendor/contact validation (`app/domain/vendors.py`), transactional service (`app/services/vendors.py`), and CSRF/RBAC routes (`app/api/v1/vendors.py`): manages vendor status (`active`/`on_hold`/`blocked`), pre-registered contacts (`active`/`frozen`/terminal `superseded`), bumps `row_version` + `evidence_epoch`, logs audit events, and returns only masked bank accounts (`last4` + `ifsc`).
+3. Added background worker handlers (`app/workers/jobs/maintenance.py`) for `payment.reconcile` and `ledger.seal_pack`, registered in `app/workers/runner.py` and enqueueable via `/api/v1/ops/jobs/*`.
+4. Added frontend `VendorMasterPanel` + Vitest test wired into `api.ts` and `App.tsx`.

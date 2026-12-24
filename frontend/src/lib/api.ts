@@ -3,6 +3,11 @@ import type { PaymentItemOut } from "../components/PaymentPanel";
 import type { BankChangeItemOut } from "../components/BankChangePanel";
 import type { EvidencePackSummaryOut } from "../components/LedgerPanel";
 import type {
+  VendorContactOut,
+  VendorDetailOut,
+  VendorSummaryOut,
+} from "../components/VendorMasterPanel";
+import type {
   AgentProposalOut,
   ApiErrorPayload,
   AuditEventOut,
@@ -305,6 +310,45 @@ export class ProofrailApiClient {
     reason: string | null;
   }> {
     return this.request("POST", `/api/v1/ledger/packs/${packId}/verify`);
+  }
+
+  async getVendor(vendorId: string): Promise<VendorDetailOut> {
+    return this.request<VendorDetailOut>("GET", `/api/v1/vendors/${vendorId}`);
+  }
+
+  async updateVendorStatus(
+    vendorId: string,
+    status: "active" | "on_hold" | "blocked",
+  ): Promise<VendorSummaryOut> {
+    return this.request<VendorSummaryOut>("POST", `/api/v1/vendors/${vendorId}/status`, {
+      status,
+    });
+  }
+
+  async registerVendorContact(
+    vendorId: string,
+    kind: "phone" | "email",
+    value: string,
+    label?: string,
+  ): Promise<VendorContactOut> {
+    return this.request<VendorContactOut>("POST", `/api/v1/vendors/${vendorId}/contacts`, {
+      kind,
+      value,
+      label: label?.trim() ? label.trim() : null,
+      registered_via: "onboarding",
+    });
+  }
+
+  async updateVendorContactStatus(
+    vendorId: string,
+    contactId: string,
+    status: "active" | "frozen" | "superseded",
+  ): Promise<VendorContactOut> {
+    return this.request<VendorContactOut>(
+      "POST",
+      `/api/v1/vendors/${vendorId}/contacts/${contactId}/status`,
+      { status },
+    );
   }
 
   async listAuditEvents(subjectId?: string, limit = 25): Promise<AuditEventOut[]> {

@@ -15,6 +15,12 @@ from app.services.extract import InvoiceExtractor
 from app.services.ingest import DocumentIngestor
 from app.services.jobs import JobRunner
 from app.storage.object_store import S3ObjectStore
+from app.workers.jobs.maintenance import (
+    LEDGER_SEAL_PACK_JOB_KIND,
+    PAYMENT_RECONCILE_JOB_KIND,
+    LedgerSealPackJobHandler,
+    PaymentReconcileJobHandler,
+)
 
 logger = logging.getLogger("proofrail.worker")
 
@@ -28,10 +34,16 @@ def register_handlers(
     runner: JobRunner,
     ingestor: DocumentIngestor,
     extractor: InvoiceExtractor,
+    payment_reconciler: PaymentReconcileJobHandler | None = None,
+    ledger_sealer: LedgerSealPackJobHandler | None = None,
 ) -> None:
     """Register the job handlers this worker can process."""
     runner.register(INGEST_JOB_KIND, ingestor.handle)
     runner.register(EXTRACT_JOB_KIND, extractor.handle)
+    if payment_reconciler is not None:
+        runner.register(PAYMENT_RECONCILE_JOB_KIND, payment_reconciler.handle)
+    if ledger_sealer is not None:
+        runner.register(LEDGER_SEAL_PACK_JOB_KIND, ledger_sealer.handle)
 
 
 async def main() -> None:
@@ -45,6 +57,8 @@ async def main() -> None:
         runner,
         DocumentIngestor(factory, settings, store),
         InvoiceExtractor(factory, settings, build_gateway(settings)),
+        PaymentReconcileJobHandler(factory, settings),
+        LedgerSealPackJobHandler(factory),
     )
 
     stop = asyncio.Event()

@@ -8,15 +8,22 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app.api.deps import DbSession, require_permission
+from app.api.deps import DbSession, require_csrf, require_permission
+from app.config import get_settings
 from app.db.audit import verify_audit_chain
+from app.db.repositories import jobs as jobs_repo
 from app.domain.auth import Principal
 from app.observability import RequestMetrics
+from app.workers.jobs.maintenance import (
+    LEDGER_SEAL_PACK_JOB_KIND,
+    PAYMENT_RECONCILE_JOB_KIND,
+)
 
 router = APIRouter(prefix="/ops", tags=["ops"])
 
 OpsReadPrincipal = Annotated[Principal, Depends(require_permission("invoice.read"))]
 AuditReadPrincipal = Annotated[Principal, Depends(require_permission("audit.read"))]
+JobsEnqueuePrincipal = Annotated[Principal, Depends(require_permission("jobs.enqueue"))]
 
 
 class HttpMetricsOut(BaseModel):
@@ -153,3 +160,60 @@ async def list_audit_events(
         )
         for r in rows
     ]
+
+
+class EnqueuedJobOut(BaseModel):
+    """Summary of one background job enqueued into public.jobs."""
+
+    job_id: UUID
+    kind: str
+    created: bool
+
+
+@router.post(
+    "/jobs/reconcile-payments",
+    response_model=EnqueuedJobOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def enqueue_reconcile_payments_job(
+    principal: JobsEnqueuePrincipal,
+    session: DbSession,
+) -> EnqueuedJobOut:
+    """Enqueue a background stale-payment reconciliation job for the tenant."""
+    settings = get_settings()
+    job_id, created = await jobs_repo.enqueue(
+        session,
+        org_id=principal.org_id,
+        kind=PAYMENT_RECONCILE_JOB_KIND,
+        payload={"timeout_seconds": settings.payment_reconcile_timeout_seconds},
+        max_attempts=settings.job_max_attempts,
+        dedupe_key=None,
+        run_at=None,
+    )
+    await session.commit()
+    return EnqueuedJobOut(job_id=job_id, kind=PAYMENT_RECONCILE_JOB_KIND, created=created)
+
+
+@router.post(
+    "/jobs/seal-evidence-pack/{invoice_id}",
+    response_model=EnqueuedJobOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def enqueue_seal_evidence_pack_job(
+    invoice_id: UUID,
+    principal: JobsEnqueuePrincipal,
+    session: DbSession,
+) -> EnqueuedJobOut:
+    """Enqueue a background evidence-pack sealing job for an invoice."""
+    settings = get_settings()
+    job_id, created = await jobs_repo.enqueue(
+        session,
+        org_id=principal.org_id,
+        kind=LEDGER_SEAL_PACK_JOB_KIND,
+        payload={"invoice_id": str(invoice_id), "actor_user_id": str(principal.user_id)},
+        max_attempts=settings.job_max_attempts,
+        dedupe_key=None,
+        run_at=None,
+    )
+    await session.commit()
+    return EnqueuedJobOut(job_id=job_id, kind=LEDGER_SEAL_PACK_JOB_KIND, created=created)

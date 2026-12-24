@@ -47,6 +47,9 @@ PERMISSIONS = {
     "bank_change.reject": "Reject or cancel bank-change requests",
     "ledger.read": "Read and verify sealed AP evidence packs",
     "ledger.export": "Seal new tamper-evident AP evidence packs",
+    "vendor.read": "Read vendor master records, contacts, and masked bank accounts",
+    "vendor.manage": "Create vendors, change vendor status, and manage vendor contacts",
+    "jobs.enqueue": "Enqueue background maintenance jobs for reconciliation and ledger",
 }
 CLERK_PERMISSIONS = (
     "document.upload",

@@ -19,6 +19,7 @@ from app.api.v1.ledger import router as ledger_router
 from app.api.v1.ops import router as ops_router
 from app.api.v1.payments import router as payments_router
 from app.api.v1.policies import router as policies_router
+from app.api.v1.vendors import router as vendors_router
 from app.config import get_settings
 from app.db.session import build_engine, build_session_factory
 from app.domain.errors import DomainError
@@ -72,6 +73,7 @@ app.include_router(approvals_router, prefix="/api/v1")
 app.include_router(bank_changes_router, prefix="/api/v1")
 app.include_router(payments_router, prefix="/api/v1")
 app.include_router(ledger_router, prefix="/api/v1")
+app.include_router(vendors_router, prefix="/api/v1")
 app.include_router(ops_router, prefix="/api/v1")
 
 

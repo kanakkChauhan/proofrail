@@ -1,10 +1,10 @@
 # Proofrail Project State
 
 - **Date of last update:** 2026-12-24
-- **Current milestone:** M11 — Tamper-Evident AP Provenance Ledger & Verifiable Evidence Packs (`D-026`) — all local gates green; committing and verifying CI on `main`
+- **Current milestone:** M12 — Vendor & Pre-Registered Contact Master + Background Maintenance Worker Jobs (`D-027`) — all local gates green; committing and verifying CI on `main`
 - **Checkpoint reached (C1-C5):** none (C1 not yet reached)
 
-## Completed Work (M0–M11 + D-025)
+## Completed Work (M0–M12 + D-025)
 - **M0:** Repository skeleton, Docker Compose stack (`postgres` pinned digest, `api`, `web`; MinIO removed per ADR-0002), Dockerfiles, `Makefile`, FastAPI `/healthz`, Vite/React 18/strict TS frontend + Vitest, `.pre-commit-config.yaml`, GitHub Actions CI, `ADR-0001`, `ADR-0002`, `D-001`, `D-002`.
 - **M1 (Parts A–E):** Config, async DB session, `db/locks.py` (`D-004`), `BaseRepository`, ORM models, Alembic migrations `0001`–`0003` (`audit_events` hash chain, immutability triggers, `proofrail_app` grants, `ENABLE`+`FORCE` RLS on tenant tables), pure domain layer (`errors`, `money`, `indian_ids`), Hypothesis property tests, `D-003`–`D-007`.
 - **M2:** SeaweedFS 4.55 object storage (`ADR-0003`), auth & sessions, rate limits, jobs queue & worker, sandboxed PDF rasterise (`pypdfium2==5.15.2`), upload/ingestion, dev seed (`make seed`), `D-008`–`D-011`.
@@ -25,24 +25,27 @@
   - AES-256-GCM encryption (`cryptography==50.0.2`, uploaded `2026-09-30`, via `account_enc_key`, required outside `dev`/`test`), decrypted strictly inside `SimulatedErpClient.submit_payment`.
   - Payment hardening: active vendor check, `SENT`-retry open-BCR and cooling-off re-checks, `payee_mismatch`, canonical lock ordering (`invoices` -> `payment_instructions`) + idempotent Tx2 settlement + nested-savepoint `IntegrityError` re-read, stored `erp_reference` reconciliation, and `invoices.row_version` bumps.
   - `BankChangePanel` verify-confirm and approval-picker apply controls + Vitest.
-- **M11 Provenance Ledger & Verifiable Evidence Packs (`D-026`):**
+- **M11 Provenance Ledger & Verifiable Evidence Packs (`D-026`, `b780bbd`, CI green):**
   - Migration `0014_m11_evidence_ledger` creates append-only `public.evidence_packs` (`ENABLE`+`FORCE` RLS `tenant_isolation`, `UPDATE`/`DELETE`/`TRUNCATE` immutability triggers, `SELECT`/`INSERT`-only grants to `proofrail_app`) and dedicated `ledger.read` / `ledger.export` permissions for `org_admin`.
-  - Pure canonical SHA-256 sealing & offline verifier (`app/ledger/pack.py`) blocking forbidden secret/ciphertext fields (`account_enc`, `challenge_code_hash`, `password_hash`, etc.).
-  - Transactional ledger service & CSRF/RBAC routes (`app/services/ledger.py`, `app/api/v1/ledger.py`, wired in `app/main.py`): live fail-closed `verify_audit_chain` before sealing, atomic `ledger.evidence_pack_sealed` audit event, list/get/verify endpoints.
-  - Frontend `LedgerPanel` + Vitest (`LedgerPanel.test.tsx`) wired into `api.ts` and `App.tsx`; `scripts/seed_dev.py` updated with `ledger.read` and `ledger.export`.
+  - Pure canonical SHA-256 sealing & offline verifier (`app/ledger/pack.py`), transactional ledger service & CSRF/RBAC routes (`app/services/ledger.py`, `app/api/v1/ledger.py`), and frontend `LedgerPanel` + Vitest.
+- **M12 Vendor Master, Pre-Registered Contacts & Worker Maintenance Jobs (`D-027`):**
+  - Migration `0015_m12_vendor_perms` grants dedicated `vendor.read`, `vendor.manage`, and `jobs.enqueue` permissions to `org_admin`.
+  - Pure domain validation (`app/domain/vendors.py`), transactional service (`app/services/vendors.py`), and CSRF/RBAC routes (`app/api/v1/vendors.py`, wired in `app/main.py`): vendor lifecycle (`active` / `on_hold` / `blocked`) bumping `row_version` + `evidence_epoch`, pre-registered contact management (`active` / `frozen` / terminal `superseded`), masked bank account summaries (`last4` + `ifsc` only), and full audit-chain logging.
+  - Background worker handlers (`app/workers/jobs/maintenance.py`) for `payment.reconcile` and `ledger.seal_pack`, registered in `app/workers/runner.py` and enqueueable via `/api/v1/ops/jobs/*`.
+  - Frontend `VendorMasterPanel` + Vitest (`VendorMasterPanel.test.tsx`) wired into `api.ts` and `App.tsx`; `scripts/seed_dev.py` updated with `vendor.read`, `vendor.manage`, and `jobs.enqueue`.
 
 ## Repository State
-- **Branch:** `main` (building on CI-green `1ea687f`)
-- **Latest Alembic revision:** `0014_m11_evidence_ledger` (`downgrade -1` to `0013_d025_approval_binding` and re-`upgrade head` verified against real Postgres)
+- **Branch:** `main` (building on CI-green `b780bbd`)
+- **Latest Alembic revision:** `0015_m12_vendor_perms` (`downgrade -1` to `0014_m11_evidence_ledger` and re-`upgrade head` verified against real Postgres)
 - **Key verified pins:** `cryptography==50.0.2` (uploaded `2026-09-30`, satisfies both >=14-day cooldown and `[tool.uv] exclude-newer = "2026-11-29T23:59:59Z"`), `SQLAlchemy[asyncio]==2.0.55`, `alembic==1.20.1`, `fastapi==0.165.0`, `pypdfium2==5.15.2`, `pnpm 12.24.0`, SeaweedFS `4.55`.
 
 ## Verified Test Counts (Real Local Output — 2026-12-24)
-- `make lint`: Ruff clean; Mypy clean (`196 source files`); ESLint + TypeScript (`tsc --noEmit`) clean.
+- `make lint`: Ruff clean; Mypy clean (`203 source files`); ESLint + TypeScript (`tsc --noEmit`) clean.
 - `make test`:
-  - Backend unit + Hypothesis property: **`442 passed, 1 skipped`** (443 collected, `8.75s`).
-  - Frontend Vitest: **`8 passed`** across **`7`** test files (`229ms`).
-- `pnpm run build`: Vite production bundle clean (`dist/assets/index-CC_lpCWm.js`, `175.34 kB`, `69ms`).
-- `make test-db`: **`136 passed`** in `18.00s` against real Postgres with `proofrail_app` RLS.
+  - Backend unit + Hypothesis property: **`444 passed, 1 skipped`** (445 collected, `9.67s`).
+  - Frontend Vitest: **`9 passed`** across **`8`** test files (`426ms`).
+- `pnpm run build`: Vite production bundle clean (`dist/assets/index-C26rdjii.js`, `179.98 kB`, `74ms`).
+- `make test-db`: **`138 passed`** in `20.10s` against real Postgres with `proofrail_app` RLS.
 - `pre-commit run --all-files`: `ruff check`, `ruff format`, and `Detect hardcoded secrets` all `Passed`.
 
 ## Known Bugs & Open Debt
@@ -60,4 +63,4 @@
 - **Risks:** Keep Docker stack lean on 8 GB RAM M2; never run `pre-commit autoupdate` blindly (keep Gitleaks `v8.30.1` pin).
 
 ## Next Exact Task
-- Confirm GitHub Actions CI is green on `main` for the M11 commit, then proceed to M12 (full workflow & vendor/contact master management or worker job handlers).
+- Confirm GitHub Actions CI is green on `main` for the M12 commit, then proceed to M13 (workflow orchestration / offline evaluation verifiers / voice-channel readiness).
