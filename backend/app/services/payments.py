@@ -1,10 +1,4 @@
-"""Transactional M9 payment service with two-phase ERP submission and reconciliation.
-
-Invariant: no DB transaction is held open across any ERP call. Phase 1 commits SENT,
-the ERP submit + read-back runs with no open transaction, and Phase 2 opens a fresh
-transaction (re-binding RLS tenant context) to record CONFIRMED/FAILED + audit events.
-Secrets and raw account numbers are never logged or written to audit payloads.
-"""
+"""Transactional M9/D-025 payment service with two-phase ERP submission and reconciliation."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,8 +6,10 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.db.audit import append_audit_event
 from app.db.session import set_tenant_context
 from app.domain.errors import (
@@ -29,6 +25,7 @@ from app.domain.payments import (
     validate_payment_creation,
 )
 from app.erp.simulated import ErpServerError, ErpTimeoutError, SimulatedErpClient
+from app.security.crypto import resolve_aes_key
 
 
 class ErpUnavailableError(DependencyUnavailableError):
@@ -76,6 +73,16 @@ _LOAD_EXISTING_BY_KEY = text(
     """
 )
 
+_LOAD_EXISTING_BY_KEY_READ = text(
+    """
+    SELECT id, invoice_id, amount_paise, currency, payee_account_hmac, ifsc,
+           idempotency_key, payload_sha256, status, evidence_epoch, approval_id,
+           fact_version_id, erp_reference, failure_reason, sent_at, confirmed_at
+    FROM public.payment_instructions
+    WHERE idempotency_key = :key
+    """
+)
+
 _LOCK_INVOICE_CONTEXT = text(
     """
     SELECT i.id AS invoice_id,
@@ -84,6 +91,9 @@ _LOCK_INVOICE_CONTEXT = text(
            i.vendor_id AS vendor_id,
            v.grand_total_paise AS grand_total_paise,
            v.currency AS currency,
+           v.payee_account_hmac AS inv_payee_hmac,
+           v.payee_ifsc AS inv_payee_ifsc,
+           vnd.status AS vendor_status,
            d.created_by AS doc_created_by,
            (
                SELECT dv.uploaded_by
@@ -94,6 +104,7 @@ _LOCK_INVOICE_CONTEXT = text(
            ) AS extracted_by
     FROM public.invoices AS i
     JOIN public.documents AS d ON d.id = i.source_document_id
+    LEFT JOIN public.vendors AS vnd ON vnd.id = i.vendor_id
     LEFT JOIN public.invoice_versions AS v ON v.id = i.current_version_id
     WHERE i.id = :invoice_id
     FOR UPDATE OF i
@@ -104,7 +115,7 @@ _LOAD_LATEST_APPROVAL = text(
     """
     SELECT id, status, evidence_epoch
     FROM public.approvals
-    WHERE invoice_id = :invoice_id
+    WHERE subject_type = 'invoice' AND subject_id = :invoice_id
     ORDER BY created_at DESC
     LIMIT 1
     """
@@ -120,7 +131,7 @@ _LOAD_APPROVAL_DECIDERS = text(
 
 _LOAD_PRIMARY_BANK = text(
     """
-    SELECT b.account_hmac, b.ifsc, b.status AS bank_status,
+    SELECT b.account_enc, b.account_hmac, b.ifsc, b.status AS bank_status,
            b.fact_version_id, fv.status AS fact_status
     FROM public.vendor_bank_accounts AS b
     JOIN public.fact_versions AS fv ON fv.id = b.fact_version_id
@@ -228,6 +239,28 @@ def _row_to_record(r: Any) -> PaymentRecord:
     )
 
 
+async def _check_bank_change_guards(
+    session: AsyncSession, vendor_id: UUID, now: datetime, cooling_off_hours: int
+) -> None:
+    has_open = (
+        await session.execute(_CHECK_OPEN_BANK_CHANGE, {"vendor_id": vendor_id})
+    ).first() is not None
+    if has_open:
+        raise IllegalTransitionError(
+            "Payment blocked: vendor has an open bank-change request.",
+            details={"reason": "open_bank_change_request"},
+        )
+    last_bcr = (
+        await session.execute(_LOAD_LAST_APPLIED_BANK_CHANGE, {"vendor_id": vendor_id})
+    ).first()
+    if last_bcr is not None and last_bcr.applied_at is not None and cooling_off_hours > 0:
+        if (now - last_bcr.applied_at) < timedelta(hours=cooling_off_hours):
+            raise IllegalTransitionError(
+                "Payment blocked: vendor bank account is inside the cooling-off window.",
+                details={"reason": "bank_change_cooling_off"},
+            )
+
+
 async def create_and_submit_payment(
     session: AsyncSession,
     org_id: UUID,
@@ -241,10 +274,10 @@ async def create_and_submit_payment(
     erp_client: SimulatedErpClient,
     cooling_off_hours: int = 24,
 ) -> PaymentRecord:
-    """Create and submit a payment using two separate DB transactions around the ERP call."""
-    # --- TRANSACTION 1: guard, persist CREATED -> SENT, commit before ERP I/O ---
+    """Create and submit a payment using two DB transactions around ERP I/O."""
     await set_tenant_context(session, org_id)
     now = datetime.now(UTC)
+    norm_key = idempotency_key.strip()
 
     inv = (await session.execute(_LOCK_INVOICE_CONTEXT, {"invoice_id": invoice_id})).first()
     if inv is None:
@@ -255,9 +288,7 @@ async def create_and_submit_payment(
     appr = (await session.execute(_LOAD_LATEST_APPROVAL, {"invoice_id": invoice_id})).first()
     bank = (await session.execute(_LOAD_PRIMARY_BANK, {"vendor_id": inv.vendor_id})).first()
 
-    existing = (
-        await session.execute(_LOAD_EXISTING_BY_KEY, {"key": idempotency_key.strip()})
-    ).first()
+    existing = (await session.execute(_LOAD_EXISTING_BY_KEY, {"key": norm_key})).first()
     if existing is not None:
         candidate_approval_id = appr.id if appr is not None else existing.approval_id
         candidate_fv_id = bank.fact_version_id if bank is not None else existing.fact_version_id
@@ -282,14 +313,40 @@ async def create_and_submit_payment(
         if str(existing.status) in ("CONFIRMED", "RECONCILED", "FAILED"):
             await session.commit()
             return _row_to_record(existing)
-        # Retryable SENT state: commit Phase 1 and proceed to ERP call with same key.
+        if str(inv.vendor_status or "") != "active":
+            raise IllegalTransitionError(
+                "Payment blocked: vendor is not active.",
+                details={"reason": "vendor_not_active"},
+            )
+        await _check_bank_change_guards(session, inv.vendor_id, now, cooling_off_hours)
         pid = existing.id
         payee_hmac = bytes(existing.payee_account_hmac)
         ifsc_str = str(existing.ifsc).strip()
         currency_str = str(existing.currency).strip()
         sent_amount = int(existing.amount_paise)
+        account_enc_bytes = bytes(bank.account_enc) if bank is not None else None
         await session.commit()
     else:
+        if str(inv.vendor_status or "") != "active":
+            raise IllegalTransitionError(
+                "Payment blocked: vendor is not active.",
+                details={"reason": "vendor_not_active"},
+            )
+        if bank is not None:
+            bank_hmac = bytes(bank.account_hmac)
+            bank_ifsc = str(bank.ifsc).strip().upper()
+            inv_ifsc = str(inv.inv_payee_ifsc).strip().upper() if inv.inv_payee_ifsc else None
+            if inv.inv_payee_hmac is not None and bytes(inv.inv_payee_hmac) != bank_hmac:
+                raise IllegalTransitionError(
+                    "Payment blocked: invoice payee HMAC does not match vendor master account.",
+                    details={"reason": "payee_mismatch"},
+                )
+            if inv_ifsc is not None and inv_ifsc != bank_ifsc:
+                raise IllegalTransitionError(
+                    "Payment blocked: invoice payee IFSC does not match vendor master account.",
+                    details={"reason": "payee_mismatch"},
+                )
+
         decider_ids: set[UUID] = set()
         if appr is not None:
             for row in (
@@ -340,6 +397,7 @@ async def create_and_submit_payment(
         )
         assert appr is not None and bank is not None
         payee_hmac = bytes(bank.account_hmac)
+        account_enc_bytes = bytes(bank.account_enc)
         ifsc_str = str(bank.ifsc).strip()
         currency_str = str(inv.currency or "INR").strip()
         sent_amount = amount_paise
@@ -353,25 +411,37 @@ async def create_and_submit_payment(
             approval_id=appr.id,
             fact_version_id=bank.fact_version_id,
         )
-        inserted = (
-            await session.execute(
-                _INSERT_PAYMENT,
-                {
-                    "org_id": org_id,
-                    "invoice_id": invoice_id,
-                    "amount_paise": sent_amount,
-                    "currency": currency_str,
-                    "payee_hmac": payee_hmac,
-                    "ifsc": ifsc_str,
-                    "key": idempotency_key.strip(),
-                    "payload_sha": payload_sha,
-                    "epoch": int(inv.evidence_epoch),
-                    "approval_id": appr.id,
-                    "fv_id": bank.fact_version_id,
-                    "created_by": actor_user_id,
-                },
+        try:
+            async with session.begin_nested():
+                inserted = (
+                    await session.execute(
+                        _INSERT_PAYMENT,
+                        {
+                            "org_id": org_id,
+                            "invoice_id": invoice_id,
+                            "amount_paise": sent_amount,
+                            "currency": currency_str,
+                            "payee_hmac": payee_hmac,
+                            "ifsc": ifsc_str,
+                            "key": norm_key,
+                            "payload_sha": payload_sha,
+                            "epoch": int(inv.evidence_epoch),
+                            "approval_id": appr.id,
+                            "fv_id": bank.fact_version_id,
+                            "created_by": actor_user_id,
+                        },
+                    )
+                ).first()
+        except IntegrityError:
+            raced = (await session.execute(_LOAD_EXISTING_BY_KEY_READ, {"key": norm_key})).first()
+            if raced is None:
+                raise
+            validate_idempotency_reuse(
+                existing_payload_sha256=bytes(raced.payload_sha256),
+                requested_payload_sha256=payload_sha,
             )
-        ).first()
+            await session.commit()
+            return _row_to_record(raced)
         if inserted is None:
             raise RuntimeError("Failed to insert payment instruction.")
         pid = inserted.id
@@ -426,7 +496,11 @@ async def create_and_submit_payment(
             },
         )
         await session.execute(
-            text("UPDATE public.invoices SET status = 'PAYMENT_IN_PROGRESS' WHERE id = :inv"),
+            text(
+                "UPDATE public.invoices "
+                "SET status = 'PAYMENT_IN_PROGRESS', row_version = row_version + 1 "
+                "WHERE id = :inv"
+            ),
             {"inv": invoice_id},
         )
         await append_audit_event(
@@ -436,21 +510,30 @@ async def create_and_submit_payment(
             actor_ref=actor_ref,
             subject_type="invoice",
             subject_id=invoice_id,
-            payload={"payment_id": str(pid), "idempotency_key": idempotency_key.strip()},
+            payload={"payment_id": str(pid), "idempotency_key": norm_key},
             request_id=request_id,
             created_at=now,
         )
         await session.commit()
 
+    settings = get_settings()
+    aes_key = resolve_aes_key(
+        settings.account_enc_key.get_secret_value() if settings.account_enc_key else None,
+        app_env=settings.app_env,
+        allow_dev_fallback=settings.allow_dev_account_enc_fallback,
+    )
+
     # --- NO DB TRANSACTION OPEN DURING ERP CALL ---
     try:
         submit_res = await erp_client.submit_payment(
             org_id=org_id,
-            idempotency_key=idempotency_key.strip(),
+            idempotency_key=norm_key,
             amount_paise=sent_amount,
             currency=currency_str,
             payee_account_hmac=payee_hmac,
             ifsc=ifsc_str,
+            account_enc=account_enc_bytes,
+            account_enc_key=aes_key,
         )
         readback = await erp_client.read_payment(
             org_id=org_id, erp_reference=submit_res.erp_reference
@@ -460,9 +543,17 @@ async def create_and_submit_payment(
             "ERP call failed transiently; payment remains SENT and is safe to retry."
         ) from exc
 
-    # --- TRANSACTION 2: record ERP outcome, history, invoice state, and audit ---
+    # --- TRANSACTION 2 ---
     await set_tenant_context(session, org_id)
     now2 = datetime.now(UTC)
+    await session.execute(
+        text("SELECT id FROM public.invoices WHERE id = :inv FOR UPDATE"),
+        {"inv": invoice_id},
+    )
+    cur_pay = (await session.execute(_LOAD_EXISTING_BY_KEY, {"key": norm_key})).first()
+    if cur_pay is not None and str(cur_pay.status) in ("CONFIRMED", "RECONCILED", "FAILED"):
+        await session.commit()
+        return _row_to_record(cur_pay)
 
     if readback is None or readback.status == "PENDING":
         await session.execute(
@@ -480,9 +571,7 @@ async def create_and_submit_payment(
             request_id=request_id,
             created_at=now2,
         )
-        updated = (
-            await session.execute(_LOAD_EXISTING_BY_KEY, {"key": idempotency_key.strip()})
-        ).first()
+        updated = (await session.execute(_LOAD_EXISTING_BY_KEY, {"key": norm_key})).first()
         await session.commit()
         assert updated is not None
         return _row_to_record(updated)
@@ -518,7 +607,11 @@ async def create_and_submit_payment(
             },
         )
         await session.execute(
-            text("UPDATE public.invoices SET status = 'PAID_VERIFIED' WHERE id = :inv"),
+            text(
+                "UPDATE public.invoices "
+                "SET status = 'PAID_VERIFIED', row_version = row_version + 1 "
+                "WHERE id = :inv"
+            ),
             {"inv": invoice_id},
         )
         await append_audit_event(
@@ -570,7 +663,11 @@ async def create_and_submit_payment(
             },
         )
         await session.execute(
-            text("UPDATE public.invoices SET status = 'EXCEPTION' WHERE id = :inv"),
+            text(
+                "UPDATE public.invoices "
+                "SET status = 'EXCEPTION', row_version = row_version + 1 "
+                "WHERE id = :inv"
+            ),
             {"inv": invoice_id},
         )
         await append_audit_event(
@@ -589,9 +686,7 @@ async def create_and_submit_payment(
             created_at=now2,
         )
 
-    final_row = (
-        await session.execute(_LOAD_EXISTING_BY_KEY, {"key": idempotency_key.strip()})
-    ).first()
+    final_row = (await session.execute(_LOAD_EXISTING_BY_KEY, {"key": norm_key})).first()
     await session.commit()
     assert final_row is not None
     return _row_to_record(final_row)
@@ -606,7 +701,7 @@ async def reconcile_stale_payments(
     actor_ref: str = "system:reconcile",
     request_id: str = "reconcile",
 ) -> ReconcileSummary:
-    """Re-read stale SENT payments from ERP outside a DB txn, then settle in a fresh txn."""
+    """Re-read stale SENT payments against stored erp_reference outside a DB txn."""
     await set_tenant_context(session, org_id)
     cutoff = datetime.now(UTC) - timedelta(seconds=timeout_seconds)
     stale_rows = (
@@ -630,9 +725,10 @@ async def reconcile_stale_payments(
 
     for row in stale_rows:
         checked += 1
+        stored_ref = str(row.erp_reference or "")
         readback = await erp_client.read_payment(
             org_id=org_id,
-            erp_reference=row.erp_reference,
+            erp_reference=stored_ref or None,
             idempotency_key=str(row.idempotency_key),
         )
         await set_tenant_context(session, org_id)
@@ -642,11 +738,14 @@ async def reconcile_stale_payments(
             await session.commit()
             continue
 
-        expected_ref = str(row.erp_reference or readback.erp_reference)
-        matched = erp_readback_matches(
+        await session.execute(
+            text("SELECT id FROM public.invoices WHERE id = :inv FOR UPDATE"),
+            {"inv": row.invoice_id},
+        )
+        matched = bool(stored_ref) and erp_readback_matches(
             expected_amount_paise=int(row.amount_paise),
             expected_payee_hmac=bytes(row.payee_account_hmac),
-            expected_reference=expected_ref,
+            expected_reference=stored_ref,
             actual_status=readback.status,
             actual_amount_paise=readback.amount_paise,
             actual_payee_hmac=readback.payee_account_hmac,
@@ -657,10 +756,9 @@ async def reconcile_stale_payments(
             await session.execute(
                 text(
                     "UPDATE public.payment_instructions "
-                    "SET status = 'RECONCILED', erp_reference = :ref, confirmed_at = :now "
-                    "WHERE id = :pid"
+                    "SET status = 'RECONCILED', confirmed_at = :now WHERE id = :pid"
                 ),
-                {"ref": readback.erp_reference, "now": now, "pid": row.id},
+                {"now": now, "pid": row.id},
             )
             await session.execute(
                 _INSERT_HISTORY,
@@ -670,12 +768,16 @@ async def reconcile_stale_payments(
                     "from_status": "SENT",
                     "to_status": "RECONCILED",
                     "actor_ref": actor_ref,
-                    "erp_ref": readback.erp_reference,
+                    "erp_ref": stored_ref,
                     "reason": "reconciled against ERP read-back",
                 },
             )
             await session.execute(
-                text("UPDATE public.invoices SET status = 'PAID_VERIFIED' WHERE id = :inv"),
+                text(
+                    "UPDATE public.invoices "
+                    "SET status = 'PAID_VERIFIED', row_version = row_version + 1 "
+                    "WHERE id = :inv"
+                ),
                 {"inv": row.invoice_id},
             )
             await append_audit_event(
@@ -685,7 +787,7 @@ async def reconcile_stale_payments(
                 actor_ref=actor_ref,
                 subject_type="invoice",
                 subject_id=row.invoice_id,
-                payload={"payment_id": str(row.id), "erp_reference": readback.erp_reference},
+                payload={"payment_id": str(row.id), "erp_reference": stored_ref},
                 request_id=request_id,
                 created_at=now,
             )
@@ -696,7 +798,7 @@ async def reconcile_stale_payments(
                 actor_ref=actor_ref,
                 subject_type="invoice",
                 subject_id=row.invoice_id,
-                payload={"payment_id": str(row.id), "erp_reference": readback.erp_reference},
+                payload={"payment_id": str(row.id), "erp_reference": stored_ref},
                 request_id=request_id,
                 created_at=now,
             )
@@ -705,10 +807,9 @@ async def reconcile_stale_payments(
             await session.execute(
                 text(
                     "UPDATE public.payment_instructions "
-                    "SET status = 'FAILED', erp_reference = :ref, "
-                    "failure_reason = 'reconcile_mismatch' WHERE id = :pid"
+                    "SET status = 'FAILED', failure_reason = 'reconcile_mismatch' WHERE id = :pid"
                 ),
-                {"ref": readback.erp_reference, "pid": row.id},
+                {"pid": row.id},
             )
             await session.execute(
                 _INSERT_HISTORY,
@@ -718,12 +819,16 @@ async def reconcile_stale_payments(
                     "from_status": "SENT",
                     "to_status": "FAILED",
                     "actor_ref": actor_ref,
-                    "erp_ref": readback.erp_reference,
+                    "erp_ref": stored_ref or None,
                     "reason": "reconcile_mismatch",
                 },
             )
             await session.execute(
-                text("UPDATE public.invoices SET status = 'EXCEPTION' WHERE id = :inv"),
+                text(
+                    "UPDATE public.invoices "
+                    "SET status = 'EXCEPTION', row_version = row_version + 1 "
+                    "WHERE id = :inv"
+                ),
                 {"inv": row.invoice_id},
             )
             await append_audit_event(
@@ -733,7 +838,7 @@ async def reconcile_stale_payments(
                 actor_ref=actor_ref,
                 subject_type="invoice",
                 subject_id=row.invoice_id,
-                payload={"payment_id": str(row.id), "erp_reference": readback.erp_reference},
+                payload={"payment_id": str(row.id), "erp_reference": stored_ref or None},
                 request_id=request_id,
                 created_at=now,
             )

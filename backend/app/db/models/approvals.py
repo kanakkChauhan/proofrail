@@ -1,4 +1,4 @@
-"""ORM models for M8 approvals and append-only approval decisions."""
+"""ORM models for M8/D-025 approvals and append-only approval decisions."""
 
 from datetime import datetime
 from uuid import UUID
@@ -22,13 +22,17 @@ from app.db.base import Base
 
 
 class Approval(Base):
-    """Invoice approval aggregate bound to a specific evidence_epoch."""
+    """Approval aggregate bound to an invoice or bank_change_request subject."""
 
     __tablename__ = "approvals"
     __table_args__ = (
         CheckConstraint(
             "status IN ('pending', 'approved', 'rejected', 'superseded')",
             name="status_valid",
+        ),
+        CheckConstraint(
+            "subject_type IN ('invoice', 'bank_change_request')",
+            name="subject_type_valid",
         ),
         CheckConstraint("min_approvals >= 1", name="min_approvals_positive"),
         Index("ix_approvals_org_status_created", "org_id", "status", "created_at"),
@@ -44,11 +48,13 @@ class Approval(Base):
         ForeignKey("organizations.id"),
         nullable=False,
     )
-    invoice_id: Mapped[UUID] = mapped_column(
+    invoice_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("invoices.id"),
-        nullable=False,
+        nullable=True,
     )
+    subject_type: Mapped[str] = mapped_column(Text, nullable=False)
+    subject_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     evidence_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     required_role: Mapped[str] = mapped_column(Text, nullable=False)
     min_approvals: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
@@ -65,6 +71,7 @@ class Approval(Base):
         nullable=True,
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -97,10 +104,10 @@ class ApprovalDecision(Base):
         ForeignKey("approvals.id"),
         nullable=False,
     )
-    invoice_id: Mapped[UUID] = mapped_column(
+    invoice_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("invoices.id"),
-        nullable=False,
+        nullable=True,
     )
     evidence_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     actor_type: Mapped[str] = mapped_column(Text, nullable=False)

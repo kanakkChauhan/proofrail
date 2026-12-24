@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from argon2 import PasswordHasher
@@ -14,7 +14,7 @@ from app.api.deps import get_db_session
 from app.api.errors import domain_error_handler
 from app.api.v1.auth import router as auth_router
 from app.api.v1.bank_changes import router as bank_changes_router
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db.models.identity import Organization, Permission, Role, RolePermission, User, UserRole
 from app.db.models.vendors import Vendor, VendorContact
 from app.db.session import set_tenant_context
@@ -167,144 +167,135 @@ async def test_m10_part2_preregistered_contact_retries_activation_and_reject(
     app.dependency_overrides[get_db_session] = override_db
     app.state.auth_service = AuthService(Settings(), PasswordService(FAST))
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        req_hdr = await _login_headers(client, org_slug, req_email)
-        app_hdr = await _login_headers(client, org_slug, app_email)
+    settings = get_settings()
+    prev_expose = settings.dev_expose_challenge_code
+    settings.dev_expose_challenge_code = True
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            req_hdr = await _login_headers(client, org_slug, req_email)
+            app_hdr = await _login_headers(client, org_slug, app_email)
 
-        create_r = await client.post(
-            "/api/v1/bank-changes",
-            json={
-                "vendor_id": str(vendor_id),
-                "account_number": "998877665544",
-                "ifsc": "ICIC0004321",
-            },
-            headers=req_hdr,
-        )
-        assert create_r.status_code == 200
-        bcr_id = create_r.json()["id"]
-
-        # Unregistered & frozen contacts blocked (409)
-        for bad_phone in ("+911111111111", "+919900000000"):
-            bad_r = await client.post(
-                f"/api/v1/bank-changes/{bcr_id}/verify/start",
-                json={"channel": "phone_callback", "target_contact": bad_phone},
+            create_r = await client.post(
+                "/api/v1/bank-changes",
+                json={
+                    "vendor_id": str(vendor_id),
+                    "account_number": "998877665544",
+                    "ifsc": "ICIC0004321",
+                },
                 headers=req_hdr,
             )
-            assert bad_r.status_code == 409
+            assert create_r.status_code == 200
+            bcr_id = create_r.json()["id"]
 
-        # Active pre-registered contact succeeds
-        start_r = await client.post(
-            f"/api/v1/bank-changes/{bcr_id}/verify/start",
-            json={"channel": "phone_callback", "target_contact": "+919900112233"},
-            headers=req_hdr,
-        )
-        assert start_r.status_code == 200
-        vs_id = start_r.json()["session_id"]
-        code = start_r.json()["challenge_code"]
+            # Unregistered & frozen contacts blocked (409)
+            for bad_phone in ("+911111111111", "+919900000000"):
+                bad_r = await client.post(
+                    f"/api/v1/bank-changes/{bcr_id}/verify/start",
+                    json={"channel": "phone_callback", "target_contact": bad_phone},
+                    headers=req_hdr,
+                )
+                assert bad_r.status_code == 409
 
-        # Wrong code once stays pending (retryable), correct code verifies
-        wrong_r = await client.post(
-            f"/api/v1/bank-changes/verifications/{vs_id}/confirm",
-            json={"code": "WRONG"},
-            headers=app_hdr,
-        )
-        assert wrong_r.status_code == 200
-        assert wrong_r.json()["status"] == "pending"
-
-        ok_r = await client.post(
-            f"/api/v1/bank-changes/verifications/{vs_id}/confirm",
-            json={"code": code},
-            headers=app_hdr,
-        )
-        assert ok_r.status_code == 200
-        assert ok_r.json()["status"] == "verified"
-
-        # Seed an approved M8 approval and apply -> supersedes old account, activates new primary
-        await set_tenant_context(db_session, org_id)
-        doc_id = (
-            await db_session.execute(
-                text(
-                    "INSERT INTO public.documents (org_id, doc_type, created_by) "
-                    "VALUES (:o, 'invoice', :u) RETURNING id"
-                ),
-                {"o": org_id, "u": requester_id},
+            # Active pre-registered contact succeeds
+            start_r = await client.post(
+                f"/api/v1/bank-changes/{bcr_id}/verify/start",
+                json={"channel": "phone_callback", "target_contact": "+919900112233"},
+                headers=req_hdr,
             )
-        ).scalar_one()
-        inv_id = (
-            await db_session.execute(
-                text(
-                    "INSERT INTO public.invoices (org_id, invoice_number_norm, fiscal_year, "
-                    "status, source_document_id, evidence_epoch) "
-                    "VALUES (:o, 'INV-M10P2-1', '2026-27', 'VALIDATING', :d, 1) RETURNING id"
-                ),
-                {"o": org_id, "d": doc_id},
-            )
-        ).scalar_one()
-        appr_id = (
-            await db_session.execute(
-                text(
-                    "INSERT INTO public.approvals (org_id, invoice_id, evidence_epoch, "
-                    "required_role, min_approvals, status, created_by) "
-                    "VALUES (:o, :inv, 1, 'approver', 1, 'approved', :u) RETURNING id"
-                ),
-                {"o": org_id, "inv": inv_id, "u": requester_id},
-            )
-        ).scalar_one()
+            assert start_r.status_code == 200
+            vs_id = start_r.json()["session_id"]
+            code = start_r.json()["challenge_code"]
 
-        apply_r = await client.post(
-            f"/api/v1/bank-changes/{bcr_id}/apply",
-            json={"approval_id": str(appr_id)},
-            headers=app_hdr,
-        )
-        assert apply_r.status_code == 200
-        assert apply_r.json()["state"] == "APPLIED"
-
-        await set_tenant_context(db_session, org_id)
-        old_row = (
-            await db_session.execute(
-                text("SELECT status, is_primary FROM public.vendor_bank_accounts WHERE id = :id"),
-                {"id": old_acc},
+            # Wrong code once stays pending (retryable), correct code verifies
+            wrong_r = await client.post(
+                f"/api/v1/bank-changes/verifications/{vs_id}/confirm",
+                json={"code": "WRONG"},
+                headers=app_hdr,
             )
-        ).first()
-        assert old_row is not None
-        assert old_row.status == "superseded"
-        assert old_row.is_primary is False
+            assert wrong_r.status_code == 200
+            assert wrong_r.json()["status"] == "pending"
 
-        new_row = (
-            await db_session.execute(
-                text(
-                    "SELECT b.account_last4, b.ifsc, b.status, fv.status AS fv_status "
-                    "FROM public.vendor_bank_accounts b "
-                    "JOIN public.fact_versions fv ON fv.id = b.fact_version_id "
-                    "WHERE b.vendor_id = :v AND b.is_primary = true"
-                ),
-                {"v": vendor_id},
+            ok_r = await client.post(
+                f"/api/v1/bank-changes/verifications/{vs_id}/confirm",
+                json={"code": code},
+                headers=app_hdr,
             )
-        ).first()
-        assert new_row is not None
-        assert new_row.account_last4.strip() == "5544"
-        assert new_row.ifsc.strip() == "ICIC0004321"
-        assert new_row.status == "active"
-        assert new_row.fv_status == "verified"
+            assert ok_r.status_code == 200
+            assert ok_r.json()["status"] == "verified"
 
-        # Second request can be rejected -> REJECTED
-        create2 = await client.post(
-            "/api/v1/bank-changes",
-            json={
-                "vendor_id": str(vendor_id),
-                "account_number": "111122223333",
-                "ifsc": "HDFC0009999",
-            },
-            headers=req_hdr,
-        )
-        assert create2.status_code == 200
-        bcr2_id = create2.json()["id"]
-        rej_r = await client.post(
-            f"/api/v1/bank-changes/{bcr2_id}/reject",
-            json={"target_state": "REJECTED", "reason": "suspect email"},
-            headers=app_hdr,
-        )
-        assert rej_r.status_code == 200
-        assert rej_r.json()["state"] == "REJECTED"
+            # Seed bound BCR approval and apply -> supersedes old bank, activates new
+            await set_tenant_context(db_session, org_id)
+            appr_id = (
+                await db_session.execute(
+                    text(
+                        "INSERT INTO public.approvals (org_id, invoice_id, subject_type, "
+                        "subject_id, evidence_epoch, required_role, min_approvals, "
+                        "status, created_by) "
+                        "VALUES (:o, NULL, 'bank_change_request', :bcr, 1, 'controller', "
+                        "1, 'approved', :u) RETURNING id"
+                    ),
+                    {"o": org_id, "bcr": UUID(bcr_id), "u": requester_id},
+                )
+            ).scalar_one()
+
+            apply_r = await client.post(
+                f"/api/v1/bank-changes/{bcr_id}/apply",
+                json={"approval_id": str(appr_id)},
+                headers=app_hdr,
+            )
+            assert apply_r.status_code == 200
+            assert apply_r.json()["state"] == "APPLIED"
+
+            await set_tenant_context(db_session, org_id)
+            old_row = (
+                await db_session.execute(
+                    text(
+                        "SELECT status, is_primary FROM public.vendor_bank_accounts WHERE id = :id"
+                    ),
+                    {"id": old_acc},
+                )
+            ).first()
+            assert old_row is not None
+            assert old_row.status == "superseded"
+            assert old_row.is_primary is False
+
+            new_row = (
+                await db_session.execute(
+                    text(
+                        "SELECT b.account_last4, b.ifsc, b.status, fv.status AS fv_status "
+                        "FROM public.vendor_bank_accounts b "
+                        "JOIN public.fact_versions fv ON fv.id = b.fact_version_id "
+                        "WHERE b.vendor_id = :v AND b.is_primary = true"
+                    ),
+                    {"v": vendor_id},
+                )
+            ).first()
+            assert new_row is not None
+            assert new_row.account_last4.strip() == "5544"
+            assert new_row.ifsc.strip() == "ICIC0004321"
+            assert new_row.status == "active"
+            assert new_row.fv_status == "verified"
+
+            # Second request can be rejected -> REJECTED
+            create2 = await client.post(
+                "/api/v1/bank-changes",
+                json={
+                    "vendor_id": str(vendor_id),
+                    "account_number": "111122223333",
+                    "ifsc": "HDFC0009999",
+                },
+                headers=req_hdr,
+            )
+            assert create2.status_code == 200
+            bcr2_id = create2.json()["id"]
+            rej_r = await client.post(
+                f"/api/v1/bank-changes/{bcr2_id}/reject",
+                json={"target_state": "REJECTED", "reason": "suspect email"},
+                headers=app_hdr,
+            )
+            assert rej_r.status_code == 200
+            assert rej_r.json()["state"] == "REJECTED"
+    finally:
+        settings.dev_expose_challenge_code = prev_expose

@@ -188,11 +188,15 @@ export class ProofrailApiClient {
     return this.request<OpsSummaryOut>("GET", "/api/v1/ops/summary");
   }
 
-  async listApprovals(invoiceId?: string, limit = 50): Promise<ApprovalItemOut[]> {
-    const query = invoiceId
-      ? `?invoice_id=${encodeURIComponent(invoiceId)}&limit=${limit}`
-      : `?limit=${limit}`;
-    return this.request<ApprovalItemOut[]>("GET", `/api/v1/approvals${query}`);
+  async listApprovals(
+    invoiceId?: string,
+    limit = 50,
+    subjectType?: "invoice" | "bank_change_request",
+  ): Promise<ApprovalItemOut[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (invoiceId) params.set("invoice_id", invoiceId);
+    if (subjectType) params.set("subject_type", subjectType);
+    return this.request<ApprovalItemOut[]>("GET", `/api/v1/approvals?${params.toString()}`);
   }
 
   async requestApproval(invoiceId: string): Promise<ApprovalItemOut> {
@@ -254,6 +258,21 @@ export class ProofrailApiClient {
       vendor_id: vendorId,
       account_number: accountNumber,
       ifsc,
+    });
+  }
+
+  async confirmBankChangeVerification(
+    sessionId: string,
+    code: string,
+  ): Promise<{ session_id: string; status: string }> {
+    return this.request("POST", `/api/v1/bank-changes/verifications/${sessionId}/confirm`, {
+      code,
+    });
+  }
+
+  async applyBankChange(bcrId: string, approvalId: string): Promise<BankChangeItemOut> {
+    return this.request<BankChangeItemOut>("POST", `/api/v1/bank-changes/${bcrId}/apply`, {
+      approval_id: approvalId,
     });
   }
 

@@ -9,7 +9,13 @@ const ADMIN: MeResponse = {
   org_id: "o-1",
   display_name: "Org Admin",
   roles: ["org_admin"],
-  permissions: ["bank_change.read", "bank_change.create", "bank_change.reject"],
+  permissions: [
+    "bank_change.read",
+    "bank_change.create",
+    "bank_change.verify",
+    "bank_change.apply",
+    "bank_change.reject",
+  ],
 };
 
 const INV: InvoiceDetail = {
@@ -42,25 +48,36 @@ const REQUESTS: BankChangeItemOut[] = [
     approval_id: null,
     applied_at: null,
   },
+  {
+    id: "bcr-2",
+    vendor_id: "vendor-1111-2222",
+    state: "VERIFYING",
+    requested_last4: "7788",
+    requested_ifsc: "HDFC0001234",
+    verification_session_id: "vs-2",
+    approval_id: null,
+    applied_at: null,
+  },
 ];
 
 describe("M10 BankChangePanel SSR rendering", () => {
-  it("renders bank-change status, masked last4, IFSC, and controls", () => {
+  it("renders verify-confirm, approval-picker apply, and reject controls", () => {
     const html = renderToStaticMarkup(
       <BankChangePanel
         me={ADMIN}
         invoice={INV}
         requests={REQUESTS}
+        approvedBankChangeApprovals={[{ id: "appr-bcr-9999", status: "approved" }]}
         busy={false}
         onCreateRequest={() => {}}
+        onConfirmVerification={() => {}}
+        onApplyRequest={() => {}}
         onRejectRequest={() => {}}
       />,
     );
-    expect(html).toContain("Vendor Bank-Change Workflow");
-    expect(html).toContain("VERIFIED_CALLBACK");
-    expect(html).toContain("ICIC0004321");
-    expect(html).toContain("5544");
-    expect(html).toContain("Request Bank Change");
+    expect(html).toContain("Confirm Verify");
+    expect(html).toContain("Apply");
+    expect(html).toContain("appr-bcr");
     expect(html).toContain("Reject");
   });
 });

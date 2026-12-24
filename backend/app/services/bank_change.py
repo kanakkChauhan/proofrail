@@ -1,4 +1,4 @@
-"""Transactional service for M10 bank-change requests, verification, and account activation."""
+"""Transactional service for M10/D-025 bank-change requests, verification, and activation."""
 
 import hashlib
 import hmac
@@ -21,7 +21,8 @@ from app.domain.bank_change import (
     validate_start_verification,
     validate_verification_challenge,
 )
-from app.domain.errors import NotFoundError, VersionConflictError
+from app.domain.errors import ForbiddenError, NotFoundError, VersionConflictError
+from app.security.crypto import encrypt_account_number, resolve_aes_key
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,7 @@ async def create_bank_change_request(
     actor_ref: str,
     request_id: str,
 ) -> BankChangeRecord:
-    """Create a bank-change request for a vendor after enforcing one open request."""
+    """Create a bank-change request with AES-256-GCM ciphertext + keyed HMAC."""
     norm_ifsc, norm_last4 = validate_bank_change_payload(
         ifsc=ifsc, account_last4=account_number.strip()[-4:]
     )
@@ -207,8 +208,13 @@ async def create_bank_change_request(
         )
     ).scalar_one()
 
-    raw_bytes = account_number.strip().encode("utf-8")
-    enc = hashlib.sha256(b"enc:" + raw_bytes).digest()
+    settings = get_settings()
+    aes_key = resolve_aes_key(
+        settings.account_enc_key.get_secret_value() if settings.account_enc_key else None,
+        app_env=settings.app_env,
+        allow_dev_fallback=settings.allow_dev_account_enc_fallback,
+    )
+    enc = encrypt_account_number(account_number, aes_key)
     hmac_val = _compute_account_hmac(account_number)
 
     row = (
@@ -354,13 +360,27 @@ async def confirm_verification_session(
     vs_id: UUID,
     *,
     code: str,
+    actor_user_id: UUID,
     actor_ref: str,
     request_id: str,
 ) -> VerificationSessionRecord:
-    """Confirm a pending verification session against its SHA-256 challenge hash."""
+    """Confirm a pending verification session; confirming user must differ from requester."""
     vs = (await session.execute(_LOAD_VS, {"vs_id": vs_id})).first()
     if vs is None:
         raise NotFoundError("Verification session not found.")
+
+    req_audit = (
+        await session.execute(
+            text(
+                "SELECT payload->>'requested_by' AS requested_by FROM public.audit_events "
+                "WHERE subject_type = 'bank_change_request' AND subject_id = :bcr_id "
+                "AND event_type = 'vendor.bank_change_requested' ORDER BY seq ASC LIMIT 1"
+            ),
+            {"bcr_id": vs.bank_change_request_id},
+        )
+    ).first()
+    if req_audit and req_audit.requested_by == str(actor_user_id):
+        raise ForbiddenError("Segregation of duties: requester cannot confirm verification.")
 
     now = datetime.now(UTC)
     matched = secrets.compare_digest(_hash_code(code), str(vs.challenge_code_hash))
@@ -447,7 +467,7 @@ async def link_approval_and_apply(
     actor_ref: str,
     request_id: str,
 ) -> BankChangeRecord:
-    """Verify session + M8 approval + SoD, then atomically activate the new bank account."""
+    """Validate bound bank_change_request approval, consume atomically, activate bank."""
     bcr = (await session.execute(_LOAD_BCR, {"bcr_id": bcr_id})).first()
     if bcr is None:
         raise NotFoundError("Bank-change request not found.")
@@ -464,21 +484,38 @@ async def link_approval_and_apply(
 
     appr_row = (
         await session.execute(
-            text("SELECT status FROM public.approvals WHERE id = :aid"),
+            text(
+                "SELECT id, status, subject_type, subject_id, consumed_at "
+                "FROM public.approvals WHERE id = :aid FOR UPDATE"
+            ),
             {"aid": approval_id},
         )
     ).first()
     if appr_row is None:
         raise NotFoundError("Approval not found.")
+    if str(appr_row.subject_type) != "bank_change_request" or appr_row.subject_id != bcr_id:
+        raise ForbiddenError("Approval is not bound to this bank-change request.")
+    if appr_row.consumed_at is not None:
+        raise VersionConflictError("Approval has already been consumed.")
+
+    decider_rows = (
+        await session.execute(
+            text(
+                "SELECT actor_user_id FROM public.approval_decisions "
+                "WHERE approval_id = :aid AND decision = 'approved' "
+                "AND actor_user_id IS NOT NULL"
+            ),
+            {"aid": approval_id},
+        )
+    ).all()
+    approver_ids = {str(r.actor_user_id) for r in decider_rows}
 
     req_audit = (
         await session.execute(
             text(
-                "SELECT payload->>'requested_by' AS requested_by "
-                "FROM public.audit_events "
+                "SELECT payload->>'requested_by' AS requested_by FROM public.audit_events "
                 "WHERE subject_type = 'bank_change_request' AND subject_id = :bcr_id "
-                "AND event_type = 'vendor.bank_change_requested' "
-                "ORDER BY seq ASC LIMIT 1"
+                "AND event_type = 'vendor.bank_change_requested' ORDER BY seq ASC LIMIT 1"
             ),
             {"bcr_id": bcr_id},
         )
@@ -492,12 +529,24 @@ async def link_approval_and_apply(
         actor_user_id=str(actor_user_id),
         requested_by=requested_by,
     )
+    if requested_by and requested_by in approver_ids:
+        raise ForbiddenError("Segregation of duties: requester cannot approve own bank change.")
 
     now = datetime.now(UTC)
+    consumed_res = await session.execute(
+        text(
+            "UPDATE public.approvals SET consumed_at = :now "
+            "WHERE id = :aid AND status = 'approved' AND consumed_at IS NULL "
+            "RETURNING id"
+        ),
+        {"now": now, "aid": approval_id},
+    )
+    if consumed_res.first() is None:
+        raise VersionConflictError("Approval could not be consumed.")
+
     norm_last4 = str(bcr.requested_last4).strip()
     norm_ifsc = str(bcr.requested_ifsc).strip()
 
-    # 1. Supersede any existing primary bank account for this vendor.
     await session.execute(
         text(
             "UPDATE public.vendor_bank_accounts "
@@ -509,7 +558,6 @@ async def link_approval_and_apply(
         {"applied_at": now, "vendor_id": bcr.vendor_id},
     )
 
-    # 2. Append a VERIFIED fact_version superseding claim_fact_version_id.
     next_vno = int(
         (await session.execute(_NEXT_FACT_VERSION_NO, {"vendor_id": bcr.vendor_id})).scalar_one()
     )
@@ -533,7 +581,6 @@ async def link_approval_and_apply(
         )
     ).scalar_one()
 
-    # 3. Insert the new active primary vendor_bank_accounts row.
     new_account_id = (
         await session.execute(
             text(
@@ -557,7 +604,6 @@ async def link_approval_and_apply(
         )
     ).scalar_one()
 
-    # 4. Bump vendor evidence_epoch/row_version and mark bank-change APPLIED.
     await session.execute(
         text(
             "UPDATE public.vendors "

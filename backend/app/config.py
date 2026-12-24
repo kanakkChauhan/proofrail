@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     payee_hmac_key: SecretStr = SecretStr("dev-only-hmac-key-change-me")
     payment_bank_change_cooling_off_hours: int = 24
     payment_reconcile_timeout_seconds: int = 300
+    dev_expose_challenge_code: bool = False
+    account_enc_key: SecretStr | None = None
+    app_env: Literal["dev", "test", "staging", "prod"] = "dev"
+    allow_dev_account_enc_fallback: bool = True
 
 
 @lru_cache(maxsize=1)

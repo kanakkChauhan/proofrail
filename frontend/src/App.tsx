@@ -55,6 +55,7 @@ export function App(): ReactElement {
   const [approvals, setApprovals] = useState<ApprovalItemOut[]>([]);
   const [payments, setPayments] = useState<PaymentItemOut[]>([]);
   const [bankChanges, setBankChanges] = useState<BankChangeItemOut[]>([]);
+  const [bcrApprovals, setBcrApprovals] = useState<ApprovalItemOut[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventOut[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -84,9 +85,15 @@ export function App(): ReactElement {
           setPayments([]);
         }
         if (invDetail.vendor_id && hasPermission(principal, "bank_change.read")) {
-          setBankChanges(await api.listBankChanges(invDetail.vendor_id, 20));
+          const [bcrs, bcrApprs] = await Promise.all([
+            api.listBankChanges(invDetail.vendor_id, 20),
+            api.listApprovals(undefined, 20, "bank_change_request"),
+          ]);
+          setBankChanges(bcrs);
+          setBcrApprovals(bcrApprs.filter((a) => a.status === "approved"));
         } else {
           setBankChanges([]);
+          setBcrApprovals([]);
         }
 
         if (hasPermission(principal, "agent.read")) {
@@ -332,7 +339,20 @@ export function App(): ReactElement {
           me={me}
           invoice={detail}
           requests={bankChanges}
+          approvedBankChangeApprovals={bcrApprovals}
           busy={busyAction !== null}
+          onConfirmVerification={(sessionId, code) => {
+            void runAction("bcr-confirm", async () => {
+              const r = await api.confirmBankChangeVerification(sessionId, code);
+              return `Verification ${r.session_id.slice(0, 8)} is now ${r.status}.`;
+            });
+          }}
+          onApplyRequest={(bcrId, approvalId) => {
+            void runAction("bcr-apply", async () => {
+              const r = await api.applyBankChange(bcrId, approvalId);
+              return `Bank-change ${r.id.slice(0, 8)} applied (${r.state}).`;
+            });
+          }}
           onCreateRequest={(vendorId, acct, ifsc) => {
             void runAction("bcr-create", async () => {
               const r = await api.createBankChange(vendorId, acct, ifsc);

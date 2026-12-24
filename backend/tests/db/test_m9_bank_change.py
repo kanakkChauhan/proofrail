@@ -15,7 +15,7 @@ from app.api.deps import get_db_session
 from app.api.errors import domain_error_handler
 from app.api.v1.auth import router as auth_router
 from app.api.v1.bank_changes import router as bank_changes_router
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db.models.identity import Organization, Permission, Role, RolePermission, User, UserRole
 from app.db.models.vendors import Vendor, VendorContact
 from app.db.session import set_tenant_context
@@ -164,100 +164,89 @@ async def test_bank_change_verification_sod_and_rls(db_session: AsyncSession) ->
     app.dependency_overrides[get_db_session] = override_db
     app.state.auth_service = AuthService(Settings(), PasswordService(FAST))
 
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        req_hdr = await _login_headers(client, env.slug, env.requester_email)
-        app_hdr = await _login_headers(client, env.slug, env.applier_email)
-        other_hdr = await _login_headers(client, env.other_slug, env.other_email)
+    settings = get_settings()
+    prev_expose = settings.dev_expose_challenge_code
+    settings.dev_expose_challenge_code = True
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            req_hdr = await _login_headers(client, env.slug, env.requester_email)
+            app_hdr = await _login_headers(client, env.slug, env.applier_email)
+            other_hdr = await _login_headers(client, env.other_slug, env.other_email)
 
-        create_resp = await client.post(
-            "/api/v1/bank-changes",
-            json={
-                "vendor_id": str(env.vendor_id),
-                "account_number": "123456789012",
-                "ifsc": "HDFC0001234",
-            },
-            headers=req_hdr,
-        )
-        assert create_resp.status_code == 200
-        bcr_id = create_resp.json()["id"]
-
-        # Cross-tenant isolation
-        other_list = await client.get("/api/v1/bank-changes", headers=other_hdr)
-        assert other_list.status_code == 200
-        assert other_list.json() == []
-
-        # Start verification session
-        start_resp = await client.post(
-            f"/api/v1/bank-changes/{bcr_id}/verify/start",
-            json={"channel": "phone_callback", "target_contact": "+919876543210"},
-            headers=req_hdr,
-        )
-        assert start_resp.status_code == 200
-        vs_id = start_resp.json()["session_id"]
-        code = start_resp.json()["challenge_code"]
-
-        # Confirm verification session
-        confirm_resp = await client.post(
-            f"/api/v1/bank-changes/verifications/{vs_id}/confirm",
-            json={"code": code},
-            headers=app_hdr,
-        )
-        assert confirm_resp.status_code == 200
-        assert confirm_resp.json()["status"] == "verified"
-
-        # Seed a real approved M8 approval row and verify maker-checker SoD + apply
-        await set_tenant_context(db_session, env.org_id)
-        doc_id = (
-            await db_session.execute(
-                text(
-                    "INSERT INTO public.documents (org_id, doc_type, created_by) "
-                    "VALUES (:org, 'invoice', :uid) RETURNING id"
-                ),
-                {"org": env.org_id, "uid": env.requester_id},
+            create_resp = await client.post(
+                "/api/v1/bank-changes",
+                json={
+                    "vendor_id": str(env.vendor_id),
+                    "account_number": "123456789012",
+                    "ifsc": "HDFC0001234",
+                },
+                headers=req_hdr,
             )
-        ).scalar_one()
-        inv_id = (
-            await db_session.execute(
-                text(
-                    "INSERT INTO public.invoices (org_id, invoice_number_norm, fiscal_year, "
-                    "status, source_document_id, evidence_epoch) "
-                    "VALUES (:org, 'INV-M9-1', '2026-27', 'VALIDATING', :doc, 1) RETURNING id"
-                ),
-                {"org": env.org_id, "doc": doc_id},
+            assert create_resp.status_code == 200
+            bcr_id = create_resp.json()["id"]
+
+            # Cross-tenant isolation
+            other_list = await client.get("/api/v1/bank-changes", headers=other_hdr)
+            assert other_list.status_code == 200
+            assert other_list.json() == []
+
+            # Start verification session
+            start_resp = await client.post(
+                f"/api/v1/bank-changes/{bcr_id}/verify/start",
+                json={"channel": "phone_callback", "target_contact": "+919876543210"},
+                headers=req_hdr,
             )
-        ).scalar_one()
-        appr_id = (
-            await db_session.execute(
-                text(
-                    "INSERT INTO public.approvals (org_id, invoice_id, evidence_epoch, "
-                    "required_role, min_approvals, status, created_by) "
-                    "VALUES (:org, :inv, 1, 'approver', 1, 'approved', :uid) RETURNING id"
-                ),
-                {"org": env.org_id, "inv": inv_id, "uid": env.requester_id},
+            assert start_resp.status_code == 200
+            vs_id = start_resp.json()["session_id"]
+            code = start_resp.json()["challenge_code"]
+
+            # Confirm verification session
+            confirm_resp = await client.post(
+                f"/api/v1/bank-changes/verifications/{vs_id}/confirm",
+                json={"code": code},
+                headers=app_hdr,
             )
-        ).scalar_one()
+            assert confirm_resp.status_code == 200
+            assert confirm_resp.json()["status"] == "verified"
 
-        # Requester cannot apply own bank change (403)
-        self_apply = await client.post(
-            f"/api/v1/bank-changes/{bcr_id}/apply",
-            json={"approval_id": str(appr_id)},
-            headers=req_hdr,
-        )
-        assert self_apply.status_code == 403
+            # Seed a real approved M8 approval row and verify maker-checker SoD + apply
+            await set_tenant_context(db_session, env.org_id)
+            appr_id = (
+                await db_session.execute(
+                    text(
+                        "INSERT INTO public.approvals "
+                        "(org_id, invoice_id, subject_type, subject_id, "
+                        "evidence_epoch, required_role, min_approvals, status, created_by) "
+                        "VALUES (:org, NULL, 'bank_change_request', :bcr, 1, 'controller', "
+                        "1, 'approved', :uid) RETURNING id"
+                    ),
+                    {"org": env.org_id, "bcr": UUID(bcr_id), "uid": env.requester_id},
+                )
+            ).scalar_one()
 
-        # Second user applies with linked approval_id -> APPLIED
-        ok_apply = await client.post(
-            f"/api/v1/bank-changes/{bcr_id}/apply",
-            json={"approval_id": str(appr_id)},
-            headers=app_hdr,
-        )
-        assert ok_apply.status_code == 200
-        assert ok_apply.json()["state"] == "APPLIED"
-        assert ok_apply.json()["verification_session_id"] == vs_id
-        assert ok_apply.json()["approval_id"] == str(appr_id)
+            # Requester cannot apply own bank change (403)
+            self_apply = await client.post(
+                f"/api/v1/bank-changes/{bcr_id}/apply",
+                json={"approval_id": str(appr_id)},
+                headers=req_hdr,
+            )
+            assert self_apply.status_code == 403
 
-        # Direct service sanity check on listed record
-        recs = await bcr_svc.list_bank_change_requests(db_session, vendor_id=env.vendor_id)
-        assert len(recs) == 1
-        assert UUID(bcr_id) == recs[0].id
+            # Second user applies with linked approval_id -> APPLIED
+            ok_apply = await client.post(
+                f"/api/v1/bank-changes/{bcr_id}/apply",
+                json={"approval_id": str(appr_id)},
+                headers=app_hdr,
+            )
+            assert ok_apply.status_code == 200
+            assert ok_apply.json()["state"] == "APPLIED"
+            assert ok_apply.json()["verification_session_id"] == vs_id
+            assert ok_apply.json()["approval_id"] == str(appr_id)
+
+            # Direct service sanity check on listed record
+            recs = await bcr_svc.list_bank_change_requests(db_session, vendor_id=env.vendor_id)
+            assert len(recs) == 1
+            assert UUID(bcr_id) == recs[0].id
+    finally:
+        settings.dev_expose_challenge_code = prev_expose

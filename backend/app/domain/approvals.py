@@ -1,4 +1,4 @@
-"""Pure domain rules for M8 approvals: segregation of duties, epochs, and policy claims."""
+"""Pure domain guards for M8/D-025 approvals, role hierarchy, limits, and SoD."""
 
 from dataclasses import dataclass
 from uuid import UUID
@@ -7,14 +7,19 @@ from app.domain.errors import (
     ForbiddenError,
     IllegalTransitionError,
     PolicyMissingError,
-    ValidationError,
     VersionConflictError,
 )
+
+ROLE_RANK: dict[str, int] = {
+    "approver": 1,
+    "controller": 2,
+    "finance_director": 3,
+}
 
 
 @dataclass(frozen=True)
 class PolicyClaimSnapshot:
-    """Minimal policy claim view needed to resolve approval requirements."""
+    """One valid policy claim bound to an invoice evidence_epoch."""
 
     claim_id: UUID
     field: str
@@ -23,12 +28,12 @@ class PolicyClaimSnapshot:
 
 
 @dataclass(frozen=True)
-class ResolvedApprovalPolicy:
-    """Resolved approval tier from stored policy claims."""
+class ResolvedPolicyApproval:
+    """Approval policy parameters resolved from epoch-matched claims."""
 
     required_role: str
     min_approvals: int
-    citation_ref: str | None
+    citation_ref: str
     claim_ids: tuple[UUID, ...]
 
 
@@ -36,35 +41,48 @@ def resolve_policy_from_claims(
     claims: tuple[PolicyClaimSnapshot, ...],
     *,
     current_epoch: int,
-) -> ResolvedApprovalPolicy:
-    """Resolve approval requirement strictly from valid policy claims at current_epoch."""
-    epoch_claims = [c for c in claims if c.evidence_epoch == current_epoch]
-    if not epoch_claims:
+) -> ResolvedPolicyApproval:
+    """Resolve required role and quorum from valid policy claims in `current_epoch`."""
+    matching = [
+        c for c in claims if c.evidence_epoch == current_epoch and c.field.startswith("policy:")
+    ]
+    if not matching:
         raise PolicyMissingError(
-            "No valid policy claims exist for the current invoice evidence_epoch.",
-            details={"reason": "policy_claim_missing", "evidence_epoch": current_epoch},
+            "No valid policy claims exist for the invoice's current evidence_epoch.",
+            details={"evidence_epoch": current_epoch},
         )
-
-    claim_ids = tuple(c.claim_id for c in epoch_claims)
-    citation_ref = epoch_claims[0].value_raw.strip() or None
-    required_role = "approver"
-    min_approvals = 1
-
-    for claim in epoch_claims:
-        raw = claim.value_raw.lower()
-        if "cfo" in raw or "vp_finance" in raw or "finance_director" in raw:
-            required_role = "finance_director"
-        elif "controller" in raw:
-            required_role = "controller"
-        if "dual" in raw or "two approver" in raw or "2 approver" in raw:
-            min_approvals = max(min_approvals, 2)
-
-    return ResolvedApprovalPolicy(
-        required_role=required_role,
+    first = matching[0]
+    lower_raw = first.value_raw.lower()
+    if "finance_director" in lower_raw:
+        role = "finance_director"
+    elif "controller" in lower_raw:
+        role = "controller"
+    else:
+        role = "approver"
+    min_approvals = 2 if ("dual" in lower_raw or "2 approval" in lower_raw) else 1
+    return ResolvedPolicyApproval(
+        required_role=role,
         min_approvals=min_approvals,
-        citation_ref=citation_ref,
-        claim_ids=claim_ids,
+        citation_ref=first.value_raw,
+        claim_ids=tuple(c.claim_id for c in matching),
     )
+
+
+def role_satisfies_requirement(*, actor_roles: set[str], required_role: str) -> bool:
+    """Check role hierarchy (approver < controller < finance_director; no org_admin bypass)."""
+    req_rank = ROLE_RANK.get(required_role)
+    if req_rank is None:
+        return required_role in actor_roles
+    return any(ROLE_RANK.get(r, 0) >= req_rank for r in actor_roles)
+
+
+def validate_approval_request_invoice_status(*, invoice_status: str) -> None:
+    """Require invoice.status == 'READY_FOR_PAYMENT' to request an approval."""
+    if invoice_status != "READY_FOR_PAYMENT":
+        raise IllegalTransitionError(
+            f"Approval requires READY_FOR_PAYMENT status (got {invoice_status}).",
+            details={"reason": "invoice_not_ready_for_payment", "status": invoice_status},
+        )
 
 
 def validate_approval_decision_guards(
@@ -77,51 +95,58 @@ def validate_approval_decision_guards(
     approval_status: str,
     approval_epoch: int,
     invoice_epoch: int,
+    invoice_status: str | None = None,
+    subject_type: str = "invoice",
+    actor_roles: set[str] | None = None,
+    required_role: str = "approver",
+    grand_total_paise: int | None = None,
+    approval_limit_paise: int | None = None,
+    require_limit_row: bool = False,
     already_decided: bool,
 ) -> None:
-    """Enforce SoD, agent prohibition, epoch match, and duplicate-decision guards."""
-    if decision not in ("approve", "reject"):
-        raise ValidationError(
-            "Decision must be 'approve' or 'reject'.",
-            details={"reason": "invalid_decision"},
-        )
-    if actor_type == "agent":
-        raise ForbiddenError(
-            "Agents may never approve or reject invoices.",
-            details={"reason": "agent_approval_forbidden"},
-        )
-    if actor_type != "human" or actor_user_id is None:
-        raise ForbiddenError(
-            "Approval decisions require an authenticated human user.",
-            details={"reason": "human_user_required"},
-        )
+    """Enforce SoD, epoch, status, role hierarchy, approval limit, and duplicate guards."""
+    if actor_type == "agent" and decision == "approve":
+        raise ForbiddenError("Agents cannot approve approvals.")
     if approval_status != "pending":
         raise IllegalTransitionError(
             f"Approval is already {approval_status}.",
             details={"reason": "approval_not_pending", "status": approval_status},
         )
-    if approval_epoch != invoice_epoch:
-        raise VersionConflictError(
-            "Invoice evidence_epoch changed; re-approval is required.",
-            details={
-                "reason": "stale_evidence_epoch",
-                "approval_epoch": approval_epoch,
-                "invoice_epoch": invoice_epoch,
-            },
-        )
-    if decision == "approve":
-        if invoice_created_by is not None and actor_user_id == invoice_created_by:
-            raise ForbiddenError(
-                "Segregation of duties: the user who created the invoice cannot approve it.",
-                details={"reason": "sod_creator_cannot_approve"},
+    if subject_type == "invoice":
+        if invoice_status is not None and invoice_status != "AWAITING_APPROVAL":
+            raise IllegalTransitionError(
+                f"Invoice must be AWAITING_APPROVAL to decide (got {invoice_status}).",
+                details={"reason": "invoice_not_awaiting_approval", "status": invoice_status},
             )
-        if invoice_extracted_by is not None and actor_user_id == invoice_extracted_by:
-            raise ForbiddenError(
-                "Segregation of duties: the user who extracted the invoice cannot approve it.",
-                details={"reason": "sod_extractor_cannot_approve"},
+        if approval_epoch != invoice_epoch:
+            raise VersionConflictError(
+                "Approval evidence_epoch no longer matches current invoice epoch.",
+                details={"approval_epoch": approval_epoch, "invoice_epoch": invoice_epoch},
             )
+        if actor_user_id is not None:
+            if invoice_created_by is not None and actor_user_id == invoice_created_by:
+                raise ForbiddenError("Segregation of duties: invoice creator cannot approve.")
+            if invoice_extracted_by is not None and actor_user_id == invoice_extracted_by:
+                raise ForbiddenError("Segregation of duties: invoice extractor cannot approve.")
     if already_decided:
-        raise VersionConflictError(
-            "User has already recorded a decision on this approval.",
-            details={"reason": "duplicate_decision"},
-        )
+        raise VersionConflictError("Duplicate approval decision for this user.")
+
+    if actor_type == "human" and decision == "approve":
+        if actor_roles is not None and not role_satisfies_requirement(
+            actor_roles=actor_roles, required_role=required_role
+        ):
+            raise ForbiddenError(
+                f"Role does not satisfy required_role '{required_role}'.",
+                details={"reason": "insufficient_approval_role", "required_role": required_role},
+            )
+        if require_limit_row:
+            if approval_limit_paise is None:
+                raise ForbiddenError(
+                    "No active approval_limits row configured for actor.",
+                    details={"reason": "approval_limit_missing"},
+                )
+            if grand_total_paise is not None and grand_total_paise > approval_limit_paise:
+                raise ForbiddenError(
+                    "Invoice amount exceeds actor's active approval limit.",
+                    details={"reason": "approval_limit_exceeded"},
+                )

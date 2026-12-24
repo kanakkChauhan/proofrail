@@ -27,6 +27,7 @@ from app.db.models.vendors import Vendor
 from app.db.session import set_tenant_context
 from app.domain.errors import DomainError
 from app.erp.simulated import SimulatedErpClient
+from app.security.crypto import encrypt_account_number, resolve_aes_key
 from app.security.passwords import PasswordService
 from app.services.auth import AuthService
 
@@ -164,7 +165,13 @@ async def _seed_payment_env(
             "VALUES (:o, :v, :enc, :hmac, '9012', 'HDFC0001234', "
             "tstzrange(now() - interval '10 days', NULL), true, :fv, 'active')"
         ),
-        {"o": org.id, "v": vendor.id, "enc": b"enc-bytes", "hmac": b"hmac-1234567890", "fv": fv_id},
+        {
+            "o": org.id,
+            "v": vendor.id,
+            "enc": encrypt_account_number("123456789012", resolve_aes_key(None)),
+            "hmac": b"hmac-1234567890",
+            "fv": fv_id,
+        },
     )
 
     if bank_change_state is not None:
@@ -250,9 +257,11 @@ async def _seed_payment_env(
     appr_id = (
         await db.execute(
             text(
-                "INSERT INTO public.approvals (org_id, invoice_id, evidence_epoch, "
-                "required_role, min_approvals, status, created_by) "
-                "VALUES (:o, :inv, :ep, 'approver', 1, 'approved', :c) RETURNING id"
+                "INSERT INTO public.approvals (org_id, invoice_id, subject_type, "
+                "subject_id, evidence_epoch, required_role, min_approvals, status, "
+                "created_by) "
+                "VALUES (:o, :inv, 'invoice', :inv, :ep, 'approver', 1, 'approved', :c) "
+                "RETURNING id"
             ),
             {"o": org.id, "inv": inv.id, "ep": approval_epoch, "c": creator.id},
         )

@@ -1,4 +1,4 @@
-"""M10 bank-change request and verification session routes with CSRF + dedicated RBAC."""
+"""M10/D-025 bank-change routes with CSRF, dedicated RBAC, and gated challenge code."""
 
 from datetime import datetime
 from typing import Annotated, Literal
@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import DbSession, RequestId, require_csrf, require_permission
+from app.config import get_settings
 from app.domain.auth import Principal
 from app.services import bank_change as bcr_svc
 
@@ -53,14 +54,14 @@ class StartVerificationRequest(BaseModel):
 
 
 class StartVerificationResponse(BaseModel):
-    """Verification session summary plus one-time challenge code for dev/test flows."""
+    """Verification session summary; challenge_code omitted unless dev_expose_challenge_code."""
 
     session_id: UUID
     bank_change_request_id: UUID
     channel: str
     status: str
     expires_at: datetime
-    challenge_code: str
+    challenge_code: str | None = None
 
 
 class ConfirmVerificationRequest(BaseModel):
@@ -72,7 +73,7 @@ class ConfirmVerificationRequest(BaseModel):
 
 
 class ApplyBankChangeRequest(BaseModel):
-    """Payload to link an approved M8 approval and apply the bank change."""
+    """Payload to link an approved bank-change approval and apply the bank change."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -139,6 +140,7 @@ async def create_bank_change_route(
 @router.post(
     "/{bcr_id}/verify/start",
     response_model=StartVerificationResponse,
+    response_model_exclude_none=True,
     dependencies=[Depends(require_csrf)],
 )
 async def start_verification_route(
@@ -160,13 +162,14 @@ async def start_verification_route(
         request_id=request_id,
     )
     await session.commit()
+    expose = get_settings().dev_expose_challenge_code
     return StartVerificationResponse(
         session_id=rec.id,
         bank_change_request_id=rec.bank_change_request_id,
         channel=rec.channel,
         status=rec.status,
         expires_at=rec.expires_at,
-        challenge_code=code,
+        challenge_code=code if expose else None,
     )
 
 
@@ -187,6 +190,7 @@ async def confirm_verification_route(
         principal.org_id,
         vs_id,
         code=body.code,
+        actor_user_id=principal.user_id,
         actor_ref=f"user:{principal.user_id}",
         request_id=request_id,
     )
@@ -206,7 +210,7 @@ async def apply_bank_change_route(
     session: DbSession,
     request_id: RequestId,
 ) -> BankChangeOut:
-    """Link an approved M8 approval and activate the verified bank account."""
+    """Consume a bound bank-change approval and activate the verified bank account."""
     record = await bcr_svc.link_approval_and_apply(
         session,
         principal.org_id,

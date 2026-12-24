@@ -215,3 +215,12 @@ Added `verification_sessions` (RLS, grants), wired the deferred `bank_change_req
 1. Added migration `0012_m10_bank_change_permissions` granting dedicated `bank_change.read/create/verify/apply/reject` permissions to `org_admin`.
 2. Enforced active pre-registered `vendor_contacts` matching the channel in `start_verification_session`, attempt-budget retries before `VERIFICATION_FAILED`, keyed HMAC-SHA256 (`payee_hmac_key`), and atomic trusted `vendor_bank_accounts` supersession + activation + `fact_versions` (`verified`) on `APPLIED`.
 3. Added `POST /api/v1/bank-changes/{id}/reject` and frontend `BankChangePanel` + Vitest.
+
+## D-025 - Control hardening across approvals, bank changes, crypto, and payments (2026-12-23)
+
+1. Approvals gated on `READY_FOR_PAYMENT` (request moves invoice to `AWAITING_APPROVAL` and bumps `row_version`); `decide_approval` re-checks `AWAITING_APPROVAL` and `evidence_epoch` under the invoice row lock.
+2. Explicit role hierarchy `approver < controller < finance_director` (`org_admin` does NOT implicitly outrank); active `approval_limits` row required for every human approval (fail-closed when missing, and `grand_total_paise <= limit_paise` for invoices); `min_approvals` counts distinct approvers.
+3. `verify/start` omits `challenge_code` unless `dev_expose_challenge_code=True` (default `False`); confirming user must differ from requester.
+4. Migration `0013_d025_approval_binding` adds `subject_type`/`subject_id`/`consumed_at` to `approvals` and binds bank-change approvals (`required_role='controller'`, requester cannot decide, atomic consumption on apply).
+5. AES-256-GCM encryption (`cryptography==50.0.2`, released 2026-09-30) via `account_enc_key` (32-byte base64, required outside dev/test); decrypted only inside `SimulatedErpClient`.
+6. Payment hardening: active vendor check, `SENT`-retry open-BCR and cooling-off re-checks, `payee_mismatch` check against vendor master, nested-savepoint `IntegrityError` idempotency re-read, stored `erp_reference` verification in reconcile, and `invoices.row_version` bumps.

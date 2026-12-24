@@ -1,9 +1,11 @@
-"""Deterministic in-process simulated ERP with test-only fault injection (M9)."""
+"""Deterministic in-process simulated ERP with test-only fault injection (M9/D-025)."""
 
 import hashlib
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
+
+from app.security.crypto import decrypt_account_number
 
 FaultMode = Literal[
     "none",
@@ -46,9 +48,8 @@ class ErpReadback:
 class SimulatedErpClient:
     """Deterministic in-process ERP adapter.
 
-    Fault injection is disabled by default and cannot be enabled from HTTP requests;
-    only Python tests constructing the client with `allow_fault_injection=True` may
-    queue per-call faults via `queue_fault(...)`.
+    Fault injection is disabled by default and cannot be enabled from HTTP requests.
+    Account ciphertext is decrypted only inside `submit_payment` and never logged.
     """
 
     def __init__(self, *, allow_fault_injection: bool = False) -> None:
@@ -82,9 +83,16 @@ class SimulatedErpClient:
         currency: str,
         payee_account_hmac: bytes,
         ifsc: str,
+        account_enc: bytes | None = None,
+        account_enc_key: bytes | None = None,
     ) -> ErpSubmitResult:
         """Submit payment idempotently to the simulated ERP."""
         _ = ifsc
+        if account_enc is not None and account_enc_key is not None:
+            # Decrypt strictly inside the ERP submit path; never log or persist plaintext.
+            _plaintext = decrypt_account_number(account_enc, account_enc_key)
+            del _plaintext
+
         fault = self._pop_fault(idempotency_key)
         if fault == "timeout":
             raise ErpTimeoutError("Simulated ERP request timeout.")
@@ -95,7 +103,6 @@ class SimulatedErpClient:
         existing = self._by_idempotency.get(key)
         if existing is not None:
             if existing.status == "PENDING":
-                # Retry after partial confirm settles deterministically to CONFIRMED.
                 settled = ErpReadback(
                     erp_reference=existing.erp_reference,
                     status="CONFIRMED",
